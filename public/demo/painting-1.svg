@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#ece9e4"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+
+<rect x="210" y="120" width="380" height="300" fill="#8b6b3d"/>
+<rect x="232" y="142" width="336" height="256" fill="#bcd4e6"/>
+<path d="M232 320 Q320 250 400 300 T568 280 L568 398 L232 398 Z" fill="#6b8e5a"/>
+<path d="M232 360 Q340 330 450 360 T568 350 L568 398 L232 398 Z" fill="#4d6b3f"/>
+<circle cx="500" cy="190" r="22" fill="#f4e3a1"/>
+<text x="540" y="390" font-family="Brush Script MT, cursive" font-size="20" fill="#2d2a26">J. M??</text>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Framed landscape oil painting</text>
+</g></svg>

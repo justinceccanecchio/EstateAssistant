@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#e7ecef"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+
+<rect x="250" y="190" width="300" height="110" rx="30" fill="#e5a50a"/>
+<rect x="520" y="222" width="90" height="46" rx="8" fill="#3f3f46"/>
+<rect x="600" y="236" width="80" height="18" rx="4" fill="#a1a1aa"/>
+<path d="M300 290 L360 290 L380 420 L300 420 Z" fill="#27272a"/>
+<rect x="270" y="410" width="150" height="70" rx="10" fill="#3f3f46"/>
+<rect x="282" y="422" width="126" height="16" rx="4" fill="#e5a50a"/>
+<rect x="265" y="205" width="120" height="30" rx="10" fill="#27272a" opacity="0.8"/>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Cordless drill with battery</text>
+</g></svg>

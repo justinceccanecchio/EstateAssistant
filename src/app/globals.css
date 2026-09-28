@@ -1,0 +1,106 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens. Brand colors are centralized here so a rebrand only
+ * touches this block and src/config/brand.ts.
+ */
+@theme {
+  --color-brand-50: #eef5f2;
+  --color-brand-100: #d7e8e0;
+  --color-brand-200: #b0d1c2;
+  --color-brand-500: #3d7a66;
+  --color-brand-600: #2f6453;
+  --color-brand-700: #264f42;
+  --color-brand-800: #1e3f35;
+  --color-canvas: #f7f5f1;
+  --color-ink: #1c1917;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+/* Visible, consistent keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: 2px;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff;
+    margin: 0;
+    padding: 0;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
+
+@keyframes ea-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.animate-soft-pulse {
+  animation: ea-pulse 1.6s ease-in-out infinite;
+}
+
+/* ------------------------------------------------------------------ */
+/* Printable sheets (price tags and reports)                           */
+/* ------------------------------------------------------------------ */
+.tag-page {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 8.5in;
+  aspect-ratio: 8.5 / 11;
+  background: #fff;
+  padding: 4.7cqw;
+  margin: 0 auto 1.5rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.06);
+  display: grid;
+}
+.tag {
+  border: 1px dashed #a8a29e;
+  margin: -0.5px;
+  display: flex;
+  flex-direction: column;
+  padding: 3cqw;
+  overflow: hidden;
+  color: #1c1917;
+}
+@media print {
+  @page {
+    size: letter;
+    margin: 0;
+  }
+  .tag-page {
+    width: 8.5in;
+    height: 11in;
+    max-width: none;
+    aspect-ratio: auto;
+    margin: 0;
+    box-shadow: none;
+    break-after: page;
+  }
+  .tag-page:last-child {
+    break-after: auto;
+  }
+  .print-plain {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .report-item {
+    break-inside: avoid;
+  }
+}

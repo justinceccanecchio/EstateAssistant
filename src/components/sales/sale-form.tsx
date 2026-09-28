@@ -1,0 +1,114 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Textarea } from "@/components/ui/field";
+import { useToast } from "@/components/ui/toast";
+import { api } from "@/lib/client/api";
+import type { Sale } from "@/lib/types";
+
+type Values = { name: string; address: string; city: string; state: string; zip: string; start_date: string; end_date: string; notes: string };
+
+export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [values, setValues] = useState<Values>({
+    name: sale?.name ?? "",
+    address: sale?.address ?? "",
+    city: sale?.city ?? "",
+    state: sale?.state ?? "",
+    zip: sale?.zip ?? "",
+    start_date: sale?.start_date ?? "",
+    end_date: sale?.end_date ?? "",
+    notes: sale?.notes ?? "",
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const set = (k: keyof Values) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValues((v) => ({ ...v, [k]: e.target.value }));
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!values.name.trim()) {
+      setError("Give the sale a name");
+      return;
+    }
+    setSaving(true);
+    try {
+      if (sale) {
+        await api(`/api/sales/${sale.id}`, { method: "PATCH", json: values });
+        toast("Sale updated");
+        router.refresh();
+        onDone?.();
+        setSaving(false);
+      } else {
+        const created = await api<{ sale: Sale }>("/api/sales", { method: "POST", json: values });
+        router.push(`/sales/${created.sale.id}`);
+      }
+    } catch (err) {
+      toast((err as Error).message, "error");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-5" noValidate>
+      <Field label="Sale name" htmlFor="sale-name" error={error} hint="Something you'll recognize, like the street or family name.">
+        <Input
+          id="sale-name"
+          name="name"
+          autoFocus={!sale}
+          value={values.name}
+          onChange={(e) => {
+            setError(null);
+            set("name")(e);
+          }}
+          placeholder="e.g. Maple Street Estate Sale"
+          aria-invalid={Boolean(error)}
+          maxLength={120}
+          className="h-12 text-base"
+        />
+      </Field>
+
+      <fieldset className="space-y-4">
+        <legend className="mb-3 text-sm font-medium text-stone-500">Optional details</legend>
+        <Field label="Street address" htmlFor="sale-address">
+          <Input id="sale-address" value={values.address} onChange={set("address")} autoComplete="street-address" />
+        </Field>
+        <div className="grid grid-cols-6 gap-3">
+          <Field label="City" htmlFor="sale-city" className="col-span-6 sm:col-span-3">
+            <Input id="sale-city" value={values.city} onChange={set("city")} autoComplete="address-level2" />
+          </Field>
+          <Field label="State" htmlFor="sale-state" className="col-span-3 sm:col-span-1">
+            <Input id="sale-state" value={values.state} onChange={set("state")} autoComplete="address-level1" maxLength={40} />
+          </Field>
+          <Field label="ZIP" htmlFor="sale-zip" className="col-span-3 sm:col-span-2">
+            <Input id="sale-zip" value={values.zip} onChange={set("zip")} inputMode="numeric" autoComplete="postal-code" maxLength={12} />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Start date" htmlFor="sale-start">
+            <Input id="sale-start" type="date" value={values.start_date} onChange={set("start_date")} />
+          </Field>
+          <Field label="End date" htmlFor="sale-end">
+            <Input id="sale-end" type="date" value={values.end_date} min={values.start_date || undefined} onChange={set("end_date")} />
+          </Field>
+        </div>
+        <Field label="Internal notes" htmlFor="sale-notes" hint="Only visible to your team.">
+          <Textarea id="sale-notes" value={values.notes} onChange={set("notes")} rows={3} />
+        </Field>
+      </fieldset>
+
+      <div className="flex gap-3">
+        <Button type="submit" size="lg" loading={saving} className="flex-1 sm:flex-none">
+          {sale ? "Save changes" : "Create sale"}
+        </Button>
+        {onDone ? (
+          <Button variant="ghost" size="lg" onClick={onDone}>
+            Cancel
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,37 @@
+import { ItemHistory } from "@/components/items/item-history";
+import { ItemWorkspace } from "@/components/items/item-workspace";
+import { configuredProviders } from "@/lib/comps";
+import { activeAiProvider } from "@/lib/env";
+import { itemNumber } from "@/lib/format";
+import { getItemPage } from "@/lib/queries";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: PageProps<"/sales/[saleId]/items/[itemId]">) {
+  const { saleId, itemId } = await params;
+  try {
+    const { item } = await getItemPage(saleId, itemId);
+    return { title: `#${itemNumber(item.item_number)} ${item.title ?? item.quick_label ?? "Item"}` };
+  } catch {
+    return { title: "Item" };
+  }
+}
+
+export default async function ItemPage({ params }: PageProps<"/sales/[saleId]/items/[itemId]">) {
+  const { saleId, itemId } = await params;
+  const data = await getItemPage(saleId, itemId);
+  return (
+    <ItemWorkspace
+      key={data.item.id}
+      sale={{ id: data.sale.id, name: data.sale.name, is_demo: data.sale.is_demo }}
+      item={data.item}
+      photos={data.photos}
+      comparables={data.comparables}
+      latestRun={data.latestPricingRun}
+      nav={data.nav}
+      externalSources={configuredProviders().map((p) => p.status().name)}
+      aiProvider={activeAiProvider()}
+      history={<ItemHistory activity={data.activity} runs={data.analysisRuns} />}
+    />
+  );
+}
