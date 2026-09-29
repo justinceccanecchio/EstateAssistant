@@ -22,17 +22,20 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /mobile\.spec\.ts/ },
-    { name: "home-mobile", use: { ...devices["Pixel 7"] }, testMatch: /home\.spec\.ts/, grep: /@responsive/ },
+    { name: "home-mobile", use: { ...devices["Pixel 7"] }, testMatch: /marketing\.spec\.ts/, grep: /@responsive/ },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /mobile\.spec\.ts/ },
   ],
   webServer: {
-    // Wipe e2e data before the server starts (the demo sale is re-seeded on first request).
+    // Wipe e2e data before the server starts (the demo company is re-seeded on first request).
     command: `node -e "require('fs').rmSync('.data-e2e',{recursive:true,force:true})" && npm run build && npx next start -p ${PORT}`,
-    url: `http://localhost:${PORT}/dashboard`,
+    url: `http://localhost:${PORT}/pricing`,
     timeout: 240_000,
     reuseExistingServer: false,
     env: {
       AI_PROVIDER: "mock",
+      // Allow the non-secure session cookie over http://localhost under `next start`.
+      E2E: "1",
+      E2E_TRIAL_ALLOWANCE: "4",
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",

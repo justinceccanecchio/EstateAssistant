@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#eef0ec"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+<ellipse cx="400" cy="420" rx="160" ry="30" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/><ellipse cx="400" cy="398" rx="160" ry="30" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/><ellipse cx="400" cy="376" rx="160" ry="30" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/><ellipse cx="400" cy="354" rx="160" ry="30" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/>
+<ellipse cx="400" cy="340" rx="110" ry="18" fill="none" stroke="#6f8fa6" stroke-width="4"/><path d="M560 230 q40 0 40 60 l-30 0 q0 -40 -10 -60" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/>
+<rect x="510" y="230" width="60" height="70" rx="10" fill="#e7e1d6" stroke="#8c7d6a" stroke-width="3"/>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Stoneware dinnerware set</text>
+</g></svg>

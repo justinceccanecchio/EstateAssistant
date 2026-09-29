@@ -45,3 +45,9 @@ export async function api(page: Page, method: string, url: string, data?: unknow
   const res = await page.request.fetch(url, { method, data: data === undefined ? undefined : JSON.stringify(data), headers: { "Content-Type": "application/json" } });
   return { status: res.status(), body: await res.json().catch(() => ({})) };
 }
+
+/** Sign in as a demo-company user (local demo mode only). Cookies are shared with the page. */
+export async function signInDemo(page: Page, role: "owner" | "pricer" | "staff" = "owner") {
+  const res = await page.request.post("/api/auth/demo", { data: { role } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+}

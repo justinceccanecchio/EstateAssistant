@@ -1,0 +1,5 @@
+/** The seeded demo company (local demo mode). */
+export const DEFAULT_WORKSPACE_ID = "00000000-0000-4000-8000-000000000001";
+export const DEFAULT_WORKSPACE_NAME = "Heritage Estate Services (demo)";
+export const SESSION_COOKIE = "ea_session";
+export const SESSION_DAYS = 30;

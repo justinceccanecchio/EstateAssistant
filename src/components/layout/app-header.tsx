@@ -1,33 +1,33 @@
 import Link from "next/link";
-import { Settings } from "lucide-react";
 import { brand } from "@/config/brand";
 import { Logo } from "@/components/brand/logo";
+import { AccountMenu, type AccountMenuProps } from "./account-menu";
 
 export { Logo };
 
-export function AppHeader({ demoNotice, shortNotice }: { demoNotice?: string | null; shortNotice?: string | null }) {
+export interface NavLink {
+  href: string;
+  label: string;
+}
+
+export function AppHeader({ notice, noticeTone = "amber", nav, account }: { notice?: React.ReactNode; noticeTone?: "amber" | "red"; nav: NavLink[]; account: AccountMenuProps }) {
   return (
     <header className="no-print sticky top-0 z-30 border-b border-stone-200 bg-white/90 backdrop-blur">
-      {demoNotice ? (
-        <div className="bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900">
-          <span className="hidden sm:inline">{demoNotice}</span>
-          <span className="sm:hidden">{shortNotice ?? "Demo mode."}</span>{" "}
-          <Link href="/settings" className="font-medium underline underline-offset-2">
-            Details
-          </Link>
+      {notice ? (
+        <div className={noticeTone === "red" ? "bg-red-50 px-4 py-1.5 text-center text-xs text-red-900" : "bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900"} data-testid="app-notice">
+          {notice}
         </div>
       ) : null}
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <Logo href="/" />
-        <nav aria-label="Main" className="flex items-center gap-1 text-sm">
-          <Link href="/dashboard" className="rounded-lg px-3 py-2 font-medium text-stone-700 hover:bg-stone-100">
-            Sales
-          </Link>
-          <Link href="/settings" className="flex items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-stone-700 hover:bg-stone-100">
-            <Settings className="size-4" aria-hidden />
-            <span className="hidden sm:inline">Settings</span>
-            <span className="sr-only sm:hidden">Settings</span>
-          </Link>
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <Logo href="/dashboard" />
+        <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5 text-sm">
+          {nav.map((n, i) => (
+            // On phones only "Sales" stays in the bar; the rest live in the account menu.
+            <Link key={n.href} href={n.href} className={`whitespace-nowrap rounded-lg px-2.5 py-2 font-medium text-stone-700 hover:bg-stone-100 sm:px-3 ${i > 0 ? "hidden md:inline-flex" : ""}`}>
+              {n.label}
+            </Link>
+          ))}
+          <AccountMenu {...account} links={nav.slice(1)} />
         </nav>
       </div>
     </header>

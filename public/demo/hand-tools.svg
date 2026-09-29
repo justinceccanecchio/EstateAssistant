@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#eceae6"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+<rect x="160" y="300" width="480" height="150" rx="10" fill="#c2a07a"/><path d="M230 300 L270 140" stroke="#b91c1c" stroke-width="16" stroke-linecap="round"/><rect x="250" y="120" width="60" height="30" rx="4" fill="#52525b"/>
+<path d="M340 300 L370 150" stroke="#1d4ed8" stroke-width="12" stroke-linecap="round"/><path d="M420 300 L420 130" stroke="#a1a1aa" stroke-width="10" stroke-linecap="round"/><path d="M405 130 L435 130 L420 110 Z" fill="#a1a1aa"/><path d="M500 300 L540 160" stroke="#ca8a04" stroke-width="14" stroke-linecap="round"/><circle cx="545" cy="150" r="20" fill="none" stroke="#a1a1aa" stroke-width="8"/>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Box lot: hand tools</text>
+</g></svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#efeae4"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+<path d="M280 120 Q400 90 520 120 L530 330 L270 330 Z" fill="#6d8a74"/><path d="M230 170 Q250 150 290 170 L290 360 L240 360 Z" fill="#5c7862"/><path d="M570 170 Q550 150 510 170 L510 360 L560 360 Z" fill="#5c7862"/>
+<rect x="280" y="300" width="240" height="70" rx="14" fill="#7d9a84"/><path d="M260 370 L250 450" stroke="#5b3417" stroke-width="10" stroke-linecap="round"/><path d="M540 370 L550 450" stroke="#5b3417" stroke-width="10" stroke-linecap="round"/>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Upholstered wingback chair</text>
+</g></svg>

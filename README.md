@@ -1,14 +1,15 @@
 # EstateAssistant
 
-**Turn photos of estate-sale items into organized inventory, AI-assisted descriptions, evidence-backed pricing suggestions, and printable price tags.**
+Software for **estate sale companies** running large sales: photograph (or bulk-import) thousands of items, get researched price suggestions, give the family a sale estimate, sell on sale day from any phone, clear the leftovers, and settle up. Pricers make every final call; the AI drafts and cites its evidence.
 
-EstateAssistant is a *preparation tool* for estate-sale operators — not a marketplace. Operators photograph items, review AI drafts, research comparable prices, approve final prices, and print tags and reports. The AI drafts; the operator decides.
+- **Companies and teams**: sign up on a 14-day trial; invite owners, admins, pricers and staff with role-based permissions; switch between companies.
+- **Volume**: bulk photo import grouped by time taken, a durable background analysis queue (pause/resume/cancel, progress), bulk actions (approve with checks, pricing rules, category/room, assignment), server-side paging for 2,000+ item sales, CSV import, room assignments and "someone else has this open" notices.
+- **Estimates**: low / expected / high ranges from sell-through by category and day-by-day discounts, commission and fees → the client's net, walkthrough mode with rough counts, and a printable/PDF client estimate report.
+- **Learning loop**: what sold at your earlier sales shows up as "Your past sales" comparables, and your real sell-through and discounts can replace the default estimate assumptions.
+- **Sale day and after**: tag-number lookup, mark sold (partial sets, discounts, cash/card), holds, voids, live totals, leftovers (bulk lots, buyouts, donation, consignment), settlement report (PDF + CSV) and an unsold CSV.
+- **Billing**: Stripe Checkout, customer portal and verified webhooks (test mode), plan allowances with an owner-controlled overage switch, read-only mode when a trial ends or payment fails, and an internal admin view of revenue vs AI cost. Pricing lives in `src/config/plans.ts`.
 
-> EstateAssistant provides pricing research and decision support. Final pricing decisions remain with the operator. Pricing suggestions are not professional appraisals.
-
-> ⚠️ **Not for public exposure yet.** This is a single-operator prototype. The fixed workspace context in `src/lib/auth/context.ts` is **not authentication**: anyone who can reach the server can read and change every sale. Put it behind access restriction (VPN, platform password protection, or real sign-in) before storing real sale data on a public URL.
-
----
+With no configuration at all it runs in **local demo mode**: data in a JSON file, an offline demo analyzer, a one-click demo company (Heritage Estate Services) and a billing simulator. The public marketing site (`/`, `/demo`, `/pricing`, `/contact`) is B2B; there is no public per-sale preview page.
 
 ## Contents
 
@@ -21,10 +22,11 @@ EstateAssistant is a *preparation tool* for estate-sale operators — not a mark
 - [Supabase setup](#supabase-setup)
 - [AI configuration](#ai-configuration)
 - [Comparable pricing: what works and what doesn't](#comparable-pricing)
+- [Plans, limits and billing](#plans-limits-and-billing)
+- [Accounts and data isolation](#accounts-and-data-isolation)
 - [Testing](#testing)
 - [Deploying to Vercel](#deploying-to-vercel)
 - [Known limitations](#known-limitations)
-- [Adding authentication later](#adding-authentication-later)
 
 ---
 
@@ -40,7 +42,8 @@ npm run dev
 Open http://localhost:3000. With no configuration the app runs in **demo mode**:
 
 - Data is stored in a local JSON file (`.data/db.json`) and photos in `.data/photos/`.
-- A demo sale ("Maple Street Estate Sale", 8 items) is seeded automatically. Demo photos are illustrations and demo comparables are fixtures. Both are labeled **DEMO** everywhere.
+- A demo company, **Heritage Estate Services (demo)**, is seeded automatically with three demo users (owner, pricer, staff), the "Maple Street" sample sale (8 items with illustrations and fixture comparables), a finished sale with sold history, a 2,000-item sale and a walkthrough estimate. Everything is labeled **DEMO**. Open `/signin` (or `/demo`) and use **Try the demo company**; the demo sign-in only exists in local demo mode.
+- You can also sign up a new company at `/signup`; invite and magic-link emails are shown on screen in demo mode.
 - Photo recognition is **off**: the offline demo analyzer does not look at photos. It builds a placeholder draft from the optional "What is it?" label, and the capture screen says so plainly. Price suggestions are calculated from your comparables with transparent rules.
 - Existing local data files from earlier versions are upgraded in place on first read; nothing is deleted.
 
@@ -56,7 +59,7 @@ To get real photo analysis, add `ANTHROPIC_API_KEY` to `.env.local` (see below) 
 | `npm run typecheck` | Generate Next route types, then `tsc --noEmit` |
 | `npm test` | Unit + integration tests (Vitest) |
 | `npm run test:e2e` | End-to-end tests (Playwright; builds the app, uses mock AI) |
-| `npm run db:seed` | Seed the demo sale into the configured backend (Supabase or local) |
+| `npm run db:seed` | Seed the demo company into the configured backend (Supabase or local) |
 | `npm run demo:images` | Regenerate demo illustrations in `public/demo` |
 
 First-time Playwright setup: `npx playwright install chromium`.
@@ -75,6 +78,13 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
 | Facebook Marketplace | Manual entry only (no public API) |
 | Demo sale ("Maple Street") | Demo data: illustrations and fixture comparables, labeled everywhere |
+| Companies, roles, invites, sessions, org isolation | ✅ Implemented; covered by unit tests and Playwright (local storage) |
+| Bulk import, analysis queue, bulk actions, paging, CSV import | ✅ Implemented; import → analyze → bulk approve covered by Playwright |
+| Estimates, client report + PDF, walkthrough, history-learned assumptions | ✅ Implemented; math unit-tested, report/PDF covered by Playwright |
+| Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
+| Stripe Checkout / portal / webhooks / overage meter | ⚠️ Implemented against the official SDK types, **not run against Stripe** (no keys). Demo mode uses a labeled simulator |
+| Email (Resend) for invites and magic links | ⚠️ Implemented, **not verified live**; demo mode shows links on screen |
+| Supabase migration `20261010000000_company_platform.sql` | ⚠️ Written, **not applied to a live project** |
 
 ---
 
@@ -82,7 +92,13 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Public landing page |
+| `/`, `/demo`, `/pricing`, `/contact` | B2B marketing site: how it works (illustrated walkthrough + cost calculator), plans, demo requests |
+| `/signup`, `/signin`, `/magic`, `/invite/[token]` | Company sign-up (14-day trial), password or magic-link sign-in, accept an invite |
+| `/team`, `/billing`, `/admin` | Members and invites; plan, usage, overage and checkout; internal revenue-vs-AI-cost view (platform admins) |
+| `/sales/[saleId]/import` | Bulk photo import (time grouping, merge/split, resilient uploads) and CSV import |
+| `/sales/[saleId]/estimate`, `/estimate/report` | Sale estimate with editable assumptions and walkthrough guesses; client report (print/PDF) |
+| `/sales/[saleId]/sell` | Phone-first sale-day selling: tag lookup, mark sold, holds, voids, live totals |
+| `/sales/[saleId]/settlement` | Leftovers (bulk lot / buyout / donation / consignment), settlement summary, PDF and CSV |
 | `/dashboard` | Sales, with items / to review / approved / approved value |
 | `/sales/new` | Create a sale (only the name is required) |
 | `/sales/[saleId]` | Sale workspace: **progress summary** (Capture → Review & price → Print & export, with the next useful action), grid/list inventory with search, status tabs, and **Filters** (category, room, needs-attention, sort). Filters live in the URL; scroll position is restored when you come back from an item |
@@ -253,15 +269,29 @@ To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/
 
 ---
 
+## Plans, limits and billing
+
+Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 750 AI-analyzed items; Business $150/mo: 10 seats, 2,000 items; Enterprise: custom; overage $12 per 100 items; 14-day trial with 150 items). One item analysis costs roughly $0.05–$0.15 with the default model, so allowances are sized to keep AI cost well under the price.
+
+- Only AI photo analysis is metered. Manual pricing, estimates, selling and settlement are unlimited.
+- Queued and running analyses count toward the allowance, so bulk requests can't overshoot. Past the limit, new analysis is refused with a clear message unless an owner turns on overage (paid plans).
+- Trial ended, payment failed or canceled → the company is **read-only** (HTTP 402 on writes, red banner); viewing and exports still work.
+- With `STRIPE_*` set: Checkout creates the subscription, `/api/billing/webhook` (signature-verified) keeps plan, status and period in sync, overage units are reported to a Stripe meter. Without Stripe in local demo mode, choosing a plan is simulated and a billing simulator switches states.
+- Background analysis: requests enqueue durable jobs; `after()` drains the queue right away and `GET /api/queue/tick` (Vercel Cron every minute, `vercel.json`) picks up anything left, including jobs whose worker died (lease expiry). Per-company concurrency comes from the plan.
+
+## Accounts and data isolation
+
+Authentication is app-managed (scrypt password hashes, httpOnly session cookie storing only a token hash, magic links, invites) so local demo mode and Supabase behave identically. Every service call resolves the signed-in user's company and role on the server and scopes every read and write to that company; Supabase RLS stays deny-all and only the server (service role) touches the database. `src/proxy.ts` only does an optimistic cookie check for redirects.
+
 ## Testing
 
 ```bash
-npm test          # 67 unit/integration tests
-npm run test:e2e  # 14 Playwright tests (desktop + phone)
+npm test          # 87 unit/integration tests
+npm run test:e2e  # 20 Playwright tests (desktop + phone)
 ```
 
 - **Unit / integration (Vitest).** Covers AI output validation and normalization, pricing schema and guardrails, asking-vs-sold handling, evidence grading, status transitions, CSV escaping and formula-injection protection, tag logic, and sale stats. Service tests run against the real local repository and photo pipeline: idempotent creation, failure then retry without duplicates, operator edits surviving re-analysis, abstention with zero comparables, and approval that keeps both prices. The Anthropic provider is tested against a **local fake API server**, which checks request shape, structured-output parsing, reference mapping and error mapping.
-- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: Home (no redirect, links, empty and existing-sales states); the full workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen. Tests fail on any browser console error.
+- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: the B2B flow (sign up → trial → invite staff → bulk photo import with split → queued analysis → bulk approve with skipped items → estimate PDF and client report → staff sells on a phone (double-sell refused) → leftovers buyout → settlement numbers and CSV); the trial allowance limit (clear 402, manual pricing still works); company isolation (API, page and photo access); marketing pages, the cost calculator and demo requests; that the old public preview routes are gone and app pages require sign-in; the full single-item workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen on every page. Tests fail on any browser console error. `E2E_TRIAL_ALLOWANCE` (test only) lowers the trial allowance so the limit is reachable.
 - **Mock-provider test hooks:** a quick label containing `[slow]` makes analysis take ~3 s; `[stall-once]` makes the first analysis of an item hang for 25 s.
 
 ---
@@ -277,14 +307,16 @@ npm run test:e2e  # 14 Playwright tests (desktop + phone)
 
 ## Known limitations
 
-- **No accounts yet.** It is a single-operator prototype, and everything belongs to one demo workspace.
 - **Local demo mode** is single-machine and single-process. Use Supabase for anything real.
+- **Paging** is server-side for what's sent to the browser, but the server still loads a sale's items to filter them. That's fine for a few thousand items per sale; much larger sales should move filtering into SQL.
+- **Selling on two phones at once** re-checks the remaining quantity before recording a sale; on Supabase this is a read-then-write, not a database transaction, so a true simultaneous sale of the last unit could double-record (voids fix it). A conditional update is the next step.
+- **Bulk import** can't resume after the tab is closed, but re-choosing the same photos skips everything already uploaded (idempotent ids).
+- **Stripe and email** were not exercised against live services in this build.
 - **eBay and web search** are implemented but were not tested against live credentials in this build. eBay provides asking prices only.
 - **Without an API key,** the offline analyzer doesn't recognize anything in photos (it's labeled as such).
 - **HEIC from iPhone:** Safari converts to JPEG on upload. Raw HEIC files may be rejected with instructions.
-- **Background analysis** depends on the server process (or Vercel `waitUntil`) staying alive. If a run is interrupted, the item stays "Analyzing" until it is considered stale (3 minutes), then Retry works. A durable queue is recommended next.
+- **Background analysis** runs from a durable job table. If a worker dies, its job's lease expires (`ANALYSIS_STALE_MS`, default 5 min) and the next queue tick (cron) retries it; Retry on the item also works.
 - **Dollars only.** Non-USD comparables are excluded rather than converted.
-- **Not authenticated.** See the warning at the top: restrict access before exposing real data.
 - **Printing:** the app records that printing was *requested* (the print dialog opened), not that it completed.
 
 ---
@@ -292,14 +324,3 @@ npm run test:e2e  # 14 Playwright tests (desktop + phone)
 ## Branding
 
 The logo is an "EA" monogram shaped like a house: the A's angled strokes and crossbar form the roof, and the E's stem and arms form the house. It lives in `src/components/brand/logo.tsx` (`LogoMark`, `LogoLockup`, `Logo`), with static copies in `public/brand/` (icon and horizontal, green and white) and the favicon in `src/app/icon.svg` (white mark on a deep-green tile). Keep the path data in sync if you change it.
-
----
-
-## Adding authentication later
-
-The code is already structured for it:
-
-1. `src/lib/auth/context.ts` → `getRequestContext()` is the single place that decides the current workspace. Replace the constant with a Supabase Auth session lookup plus a workspace membership query.
-2. Every repository call and ownership check already takes `workspace_id` (`loadSale`, `loadItem`, and the photo route).
-3. Add the `workspace_members` table and RLS policies sketched at the bottom of the migration. Switch reads to a per-user Supabase client where appropriate, keeping privileged writes on the server.
-4. Add `proxy.ts` (Next 16's replacement for middleware) to redirect signed-out users away from `/dashboard` and `/sales/*`.

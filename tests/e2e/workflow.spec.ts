@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { api, createSale, fixtures, itemIdFromUrl, photoTiles, startItem, trackConsoleErrors, waitForAnalysis } from "./helpers";
+import { signInDemo, api, createSale, fixtures, itemIdFromUrl, photoTiles, startItem, trackConsoleErrors, waitForAnalysis } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await signInDemo(page);
+});
 
 test("scenario 1: new sale → 3 photos → draft → edit → comparables → price → approve → print one tag, CSV, report", async ({ page }) => {
   const errors = trackConsoleErrors(page);
 
-  await page.goto("/");
-  await page.getByRole("link", { name: "New Sale" }).click();
+  await page.goto("/sales/new");
   await page.getByLabel("Sale name").fill("Test Estate Sale");
   await page.getByRole("button", { name: "Create sale" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Test Estate Sale" })).toBeVisible();
@@ -46,7 +49,7 @@ test("scenario 1: new sale → 3 photos → draft → edit → comparables → p
   await form.getByText("Sold — a completed sale").click();
   await form.getByLabel("Link").fill("https://www.ebay.com/itm/1234567890");
   await form.getByRole("button", { name: "Add comparable" }).click();
-  await expect(page.getByText("Comparable C1 added")).toBeVisible();
+  await expect(page.getByText(/Comparable C\d+ added/)).toBeVisible(); // "Your past sales" candidates may take the first numbers
   await form.getByText("Asking — listed, not sold").click();
   await form.getByLabel("Source").selectOption("Facebook Marketplace");
   await form.getByLabel("Price (USD)").fill("85");
@@ -97,8 +100,8 @@ test("scenario 1: new sale → 3 photos → draft → edit → comparables → p
   expect(lines).toHaveLength(2);
   expect(lines[1]).toMatch(/^001,Brass table lamp with linen shade,/);
   expect(lines[1]).toContain(`,${aiPrice},${finalPrice},Yes,Operator-set,No,`);
-  expect(lines[1]).toContain("C1 | eBay | SOLD | $60");
-  expect(lines[1]).toContain("C2 | Facebook Marketplace | ASKING | $85");
+  expect(lines[1]).toMatch(/C\d+ \| eBay \| SOLD \| \$60/);
+  expect(lines[1]).toMatch(/C\d+ \| Facebook Marketplace \| ASKING \| \$85/);
 
   // Report + PDF; internal notes excluded by default.
   await page.goto(`/sales/${saleId}/report`);
@@ -281,8 +284,9 @@ test("batch review picks up finished analyses without leaving the page", async (
   await page.getByLabel("What is it?").fill("radio [slow]");
   await page.getByTestId("photo-input").setInputFiles([fixtures[1]]);
   await expect(photoTiles(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "Save & add next" }).click();
-  await expect(page.getByText("Item saved — keep going")).toBeVisible();
+  // Wait for this item's analyze request (the previous item's toast may still be showing).
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/analyze") && r.request().method() === "POST"), page.getByRole("button", { name: "Save & add next" }).click()]);
+  await expect(page.getByText("Item saved — keep going").first()).toBeVisible();
 
   await page.goto(`/sales/${saleId}/review`);
   await expect(page.getByTestId("analyzing-list")).toContainText("radio");
@@ -299,7 +303,7 @@ test("demo sale is seeded, labeled, and filterable by room", async ({ page }) =>
   await demo.click();
   await expect(page.getByRole("list", { name: "Items" }).getByRole("listitem")).toHaveCount(8);
   await page.getByRole("button", { name: "Filters" }).click();
-  await page.getByLabel("Room").selectOption("Kitchen");
+  await page.getByLabel("Room", { exact: true }).selectOption("Kitchen");
   await expect(page.getByRole("list", { name: "Items" }).getByRole("listitem")).toHaveCount(3);
   await expect(page).toHaveURL(/room=Kitchen/);
   await page.reload();

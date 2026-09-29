@@ -53,9 +53,9 @@ export default async function DashboardPage() {
           <h2 id="sales-heading" className="sr-only">
             All sales
           </h2>
-          <ul className="grid gap-3">
+          <ul className="grid grid-cols-1 gap-3">
             {sales.map(({ sale, stats }) => (
-              <li key={sale.id}>
+              <li key={sale.id} className="min-w-0">
                 <Link href={`/sales/${sale.id}`} className="group block">
                   <Card className="p-4 transition-shadow group-hover:shadow-md sm:p-5">
                     <div className="flex items-start justify-between gap-3">
@@ -80,7 +80,7 @@ export default async function DashboardPage() {
                       </div>
                       <ChevronRight className="mt-1 size-5 shrink-0 text-stone-400 group-hover:text-stone-700" aria-hidden />
                     </div>
-                    <dl className="mt-4 grid grid-cols-3 gap-2 text-sm sm:grid-cols-6">
+                    <dl className="mt-4 grid grid-cols-2 gap-2 text-sm min-[400px]:grid-cols-3 lg:grid-cols-6">
                       <Metric label="Items" value={stats.total} />
                       <Metric label="Drafts" value={stats.draft + stats.analyzing} />
                       <Metric label="Needs review" value={stats.needsReview} highlight={stats.needsReview > 0} />
@@ -101,9 +101,9 @@ export default async function DashboardPage() {
 
 function Metric({ label, value, highlight, small }: { label: string; value: React.ReactNode; highlight?: boolean; small?: boolean }) {
   return (
-    <div className="rounded-lg bg-stone-50 px-3 py-2">
-      <dt className="text-xs text-stone-500">{label}</dt>
-      <dd className={`${small ? "text-sm" : "text-base"} font-semibold tabular-nums ${highlight ? "text-amber-700" : "text-stone-900"}`}>{value}</dd>
+    <div className="min-w-0 rounded-lg bg-stone-50 px-2.5 py-2">
+      <dt className="truncate text-xs text-stone-500">{label}</dt>
+      <dd className={`${small ? "text-sm" : "text-base"} truncate font-semibold tabular-nums ${highlight ? "text-amber-700" : "text-stone-900"}`}>{value}</dd>
     </div>
   );
 }

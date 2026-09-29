@@ -1,14 +1,17 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { getRequestContext } from "./auth/context";
+import { requirePageContext } from "./auth/context";
 import { getRepo } from "./db";
+import type { InventoryItem } from "@/components/sales/inventory";
+import { applyFilters, countsByShow, PAGE_SIZE, type InventoryFilters } from "./inventory-filters";
+import { photoUrl } from "./photo-url";
 import { isPricingStale } from "./pricing/fingerprint";
 import { saleStats } from "./stats";
 import { isActionable } from "./status";
 import type { Item, ItemPhoto, Sale } from "./types";
 
 export async function getDashboard() {
-  const ctx = await getRequestContext();
+  const ctx = await requirePageContext();
   const repo = await getRepo();
   const [sales, items] = await Promise.all([repo.listSales(ctx.workspaceId), repo.listWorkspaceItems(ctx.workspaceId)]);
   const bySale = new Map<string, Item[]>();
@@ -21,7 +24,7 @@ export async function getDashboard() {
 }
 
 export async function requireSale(saleId: string): Promise<Sale> {
-  const ctx = await getRequestContext();
+  const ctx = await requirePageContext();
   const repo = await getRepo();
   const sale = await repo.getSale(ctx.workspaceId, saleId);
   if (!sale) notFound();
@@ -34,17 +37,64 @@ export function primaryPhotos(photos: ItemPhoto[]): Record<string, ItemPhoto> {
   return map;
 }
 
-export async function getSaleWorkspace(saleId: string) {
+/** One page of a sale's inventory, filtered and sorted on the server (sales can have thousands of items). */
+export async function getSaleInventory(saleId: string, filters: InventoryFilters) {
+  const ctx = await requirePageContext();
   const sale = await requireSale(saleId);
   const repo = await getRepo();
   const [items, photos, comps] = await Promise.all([repo.listItems(sale.id), repo.listSalePhotos(sale.id), repo.listSaleComparables(sale.id)]);
   const photoCounts: Record<string, number> = {};
   for (const p of photos) photoCounts[p.item_id] = (photoCounts[p.item_id] ?? 0) + 1;
+  const primary = primaryPhotos(photos);
   const compsByItem = new Map<string, typeof comps>();
   for (const c of comps) compsByItem.set(c.item_id, [...(compsByItem.get(c.item_id) ?? []), c]);
-  const stale: Record<string, boolean> = {};
-  for (const i of items) stale[i.id] = isPricingStale(i, compsByItem.get(i.id) ?? []);
-  return { sale, items, primary: primaryPhotos(photos), photoCounts, stale, stats: saleStats(items) };
+  const rows: InventoryItem[] = items.map((i) => ({
+    id: i.id,
+    item_number: i.item_number,
+    status: i.status,
+    title: i.title,
+    quick_label: i.quick_label,
+    category: i.category,
+    brand: i.brand,
+    model: i.model,
+    suggested_tag_price: i.suggested_tag_price,
+    approved_price: i.approved_price,
+    draft_price: i.draft_price,
+    evidence_quality: i.evidence_quality,
+    specialist_review: i.specialist_review,
+    missing_information: i.missing_information,
+    created_at: i.created_at,
+    quantity: i.quantity,
+    location: i.location,
+    // Effective assignment: the item's own, else its room's.
+    assigned_to: i.assigned_to ?? (i.location ? (sale.room_assignments[i.location] ?? null) : null),
+    sell_status: i.sell_status,
+    photoUrl: primary[i.id] ? photoUrl(primary[i.id], "thumb") : null,
+    photoCount: photoCounts[i.id] ?? 0,
+    pricingStale: isPricingStale(i, compsByItem.get(i.id) ?? []),
+  }));
+  const filtered = applyFilters(rows, filters, ctx.userId);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = Math.min(filters.page, pageCount);
+  return {
+    sale,
+    stats: saleStats(items),
+    outdated: rows.filter((r) => r.pricingStale && r.status !== "approved").length,
+    page: {
+      items: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+      number: page,
+      count: pageCount,
+      filteredTotal: filtered.length,
+      total: rows.length,
+      counts: countsByShow(rows, ctx.userId),
+      categories: [...new Set(rows.map((i) => i.category).filter(Boolean) as string[])].sort(),
+      rooms: [...new Set(rows.map((i) => i.location).filter(Boolean) as string[])].sort(),
+      roomCounts: Object.entries(rows.reduce<Record<string, number>>((m, r) => (r.location ? ((m[r.location] = (m[r.location] ?? 0) + 1), m) : m), {}))
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([room, count]) => ({ room, count })),
+      analyzing: rows.some((r) => r.status === "analyzing"),
+    },
+  };
 }
 
 export async function getItemPage(saleId: string, itemId: string) {

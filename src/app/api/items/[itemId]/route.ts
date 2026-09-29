@@ -1,31 +1,24 @@
-import { getRequestContext } from "@/lib/auth/context";
 import { getRepo } from "@/lib/db";
-import { handle, readJson } from "@/lib/http";
+import { route, readJson } from "@/lib/http";
 import { UpdateItemSchema } from "@/lib/schemas";
 import { deleteItem, loadItem, updateItemFields } from "@/lib/services/items";
 
-export async function GET(_req: Request, ctx: RouteContext<"/api/items/[itemId]">) {
-  return handle(async () => {
-    const { itemId } = await ctx.params;
-    const item = await loadItem(await getRequestContext(), itemId);
-    const repo = await getRepo();
-    const [photos, comparables] = await Promise.all([repo.listPhotos(item.id), repo.listComparables(item.id)]);
-    return { item, photos, comparables };
-  });
-}
+type P = { itemId: string };
 
-export async function PATCH(req: Request, ctx: RouteContext<"/api/items/[itemId]">) {
-  return handle(async () => {
-    const { itemId } = await ctx.params;
-    const input = UpdateItemSchema.parse(await readJson(req));
-    return { item: await updateItemFields(await getRequestContext(), itemId, input) };
-  });
-}
+export const GET = route<P>({ perm: "view" }, async ({ ctx, params }) => {
+  const item = await loadItem(ctx, params.itemId);
+  const repo = await getRepo();
+  const [photos, comparables] = await Promise.all([repo.listPhotos(item.id), repo.listComparables(item.id)]);
+  return { item, photos, comparables };
+});
 
-export async function DELETE(_req: Request, ctx: RouteContext<"/api/items/[itemId]">) {
-  return handle(async () => {
-    const { itemId } = await ctx.params;
-    await deleteItem(await getRequestContext(), itemId);
-    return { ok: true };
-  });
-}
+/** Field-level permissions (e.g. staff may only change capture fields) are checked in the service. */
+export const PATCH = route<P>({ perm: "capture", write: true }, async ({ ctx, req, params }) => {
+  const input = UpdateItemSchema.parse(await readJson(req));
+  return { item: await updateItemFields(ctx, params.itemId, input) };
+});
+
+export const DELETE = route<P>({ perm: "edit_items", write: true }, async ({ ctx, params }) => {
+  await deleteItem(ctx, params.itemId);
+  return { ok: true };
+});

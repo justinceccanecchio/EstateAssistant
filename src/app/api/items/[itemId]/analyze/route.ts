@@ -1,23 +1,17 @@
 import { after } from "next/server";
-import { getRequestContext } from "@/lib/auth/context";
-import { handle } from "@/lib/http";
-import { queueAnalysis, runAnalysis } from "@/lib/services/items";
+import { route } from "@/lib/http";
+import { queueAnalysis } from "@/lib/services/items";
+import { drainQueue } from "@/lib/services/queue";
 
-// Analysis continues after the response is sent (Vercel: waitUntil).
+// The worker keeps running briefly after the response (Vercel: waitUntil).
 export const maxDuration = 300;
 
 /**
- * Start (or retry) AI analysis. Responds immediately; the item shows
- * "Analyzing" until the background run finishes. Retrying re-uses the same
- * item record — it never creates a new one.
+ * Queue (or retry) AI analysis. Responds immediately; a durable job is
+ * processed by the queue worker. Retrying re-uses the same item record.
  */
-export async function POST(_req: Request, ctx: RouteContext<"/api/items/[itemId]/analyze">) {
-  return handle(async () => {
-    const { itemId } = await ctx.params;
-    const { runId, alreadyRunning, item } = await queueAnalysis(await getRequestContext(), itemId);
-    if (!alreadyRunning) {
-      after(() => runAnalysis(itemId, runId));
-    }
-    return Response.json({ item, runId, alreadyRunning }, { status: 202 });
-  });
-}
+export const POST = route<{ itemId: string }>({ perm: "capture", write: true }, async ({ ctx, params }) => {
+  const { item, alreadyRunning, jobId } = await queueAnalysis(ctx, params.itemId);
+  after(() => drainQueue({ deadlineMs: 240_000 }));
+  return Response.json({ item, alreadyRunning, jobId }, { status: 202 });
+});

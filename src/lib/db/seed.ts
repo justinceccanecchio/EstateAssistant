@@ -1,4 +1,4 @@
-import { DEFAULT_WORKSPACE_ID } from "../auth/context";
+import { DEFAULT_WORKSPACE_ID } from "../auth/constants";
 import { evidenceSnapshot } from "../pricing/engine";
 import { currentFingerprint, pricingInputs } from "../pricing/fingerprint";
 import type { AnalysisOutput, ApprovalRecord, Comparable, Item, PricingOutput } from "../types";
@@ -342,7 +342,6 @@ const DEMO_ITEMS: DemoItem[] = [
 ];
 
 export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKSPACE_ID) {
-  await repo.getWorkspace(workspaceId);
   const start = new Date(Date.now() + 11 * 86400000);
   const end = new Date(start.getTime() + 2 * 86400000);
   const sale = await repo.createSale({
@@ -544,4 +543,13 @@ export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKS
     }
   }
   return sale;
+}
+
+/** Local demo mode: make sure the demo company exists (used by the demo sign-in). */
+export async function ensureDemoCompany() {
+  const { getRepo } = await import(".");
+  const { isDemoMode } = await import("../env");
+  if (!isDemoMode()) return;
+  const { seedDemoCompany } = await import("./seed-company");
+  await seedDemoCompany(await getRepo());
 }

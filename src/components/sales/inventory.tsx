@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Camera, Grid2x2, History, ImageOff, List, MapPin, Search, SlidersHorizontal, Sparkles } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Grid2x2, History, ImageOff, List, MapPin, Search, SlidersHorizontal, Sparkles } from "lucide-react";
 import { EvidenceMeter, StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -11,9 +11,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input, Select } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
 import { formatMoney, itemNumber } from "@/lib/format";
-import { isActionable } from "@/lib/status";
+import { toQuery, type InventoryFilters, type Show, type Sort } from "@/lib/inventory-filters";
 import type { Item } from "@/lib/types";
-import type { InventoryFilters, Show, Sort } from "@/lib/inventory-filters";
+import { BulkBar, type BulkTarget } from "./bulk-bar";
 
 export type { InventoryFilters };
 
@@ -30,44 +30,41 @@ export interface InventoryItem
     | "model"
     | "suggested_tag_price"
     | "approved_price"
+    | "draft_price"
     | "evidence_quality"
     | "specialist_review"
     | "missing_information"
     | "created_at"
     | "quantity"
     | "location"
+    | "assigned_to"
+    | "sell_status"
   > {
   photoUrl: string | null;
   photoCount: number;
   pricingStale: boolean;
 }
 
-const SHOWS: { id: Show; label: string; match: (i: InventoryItem) => boolean }[] = [
-  { id: "all", label: "All", match: () => true },
-  { id: "review", label: "To review", match: (i) => isActionable(i.status) },
-  { id: "analyzing", label: "Analyzing", match: (i) => i.status === "analyzing" },
-  { id: "approved", label: "Approved", match: (i) => i.status === "approved" },
+export interface InventoryPage {
+  items: InventoryItem[];
+  number: number;
+  count: number;
+  filteredTotal: number;
+  total: number;
+  counts: Record<Show, number>;
+  categories: string[];
+  rooms: string[];
+  analyzing: boolean;
+}
+
+const SHOWS: { id: Show; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "review", label: "To review" },
+  { id: "analyzing", label: "Analyzing" },
+  { id: "approved", label: "Approved" },
+  { id: "mine", label: "Assigned to me" },
+  { id: "unassigned", label: "Unassigned" },
 ];
-
-const STATUS_ORDER: Record<Item["status"], number> = { error: 0, needs_review: 1, draft: 2, ready: 3, analyzing: 4, approved: 5 };
-const price = (i: InventoryItem) => (i.status === "approved" ? i.approved_price : i.pricingStale ? null : i.suggested_tag_price) ?? -1;
-
-export function needsAttention(i: InventoryItem) {
-  if (i.status === "approved") return false;
-  return i.status === "error" || i.specialist_review || i.pricingStale || i.missing_information.length > 0 || i.photoCount === 0;
-}
-
-function toQuery(f: InventoryFilters) {
-  const p = new URLSearchParams();
-  if (f.show !== "all") p.set("show", f.show);
-  if (f.q) p.set("q", f.q);
-  if (f.sort !== "recent") p.set("sort", f.sort);
-  if (f.category) p.set("category", f.category);
-  if (f.room) p.set("room", f.room);
-  if (f.attention) p.set("attention", "1");
-  const s = p.toString();
-  return s ? `?${s}` : "";
-}
 
 function useStoredView(): ["grid" | "list", (v: "grid" | "list") => void] {
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -91,17 +88,48 @@ function useStoredView(): ["grid" | "list", (v: "grid" | "list") => void] {
 
 const scrollKey = (saleId: string) => `ea.scroll.${saleId}`;
 
-export function Inventory({ saleId, items, initialFilters }: { saleId: string; items: InventoryItem[]; initialFilters: InventoryFilters }) {
+export function Inventory({
+  saleId,
+  page,
+  filters,
+  canBulk,
+  members,
+}: {
+  saleId: string;
+  page: InventoryPage;
+  filters: InventoryFilters;
+  canBulk: boolean;
+  members: { id: string; name: string }[];
+}) {
   const router = useRouter();
-  const [f, setF] = useState<InventoryFilters>(initialFilters);
-  const [moreOpen, setMoreOpen] = useState(Boolean(initialFilters.category || initialFilters.room || initialFilters.attention));
+  const pathname = usePathname();
+  const [pending, startTransition] = useTransition();
+  const [q, setQ] = useState(filters.q);
+  const [moreOpen, setMoreOpen] = useState(Boolean(filters.category || filters.room || filters.attention));
   const [view, setView] = useStoredView();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [allMatching, setAllMatching] = useState(false);
 
-  // Filters live in the URL (shareable, survive back/refresh) without a server round trip.
+  // Filters live in the URL; the server filters, sorts and pages (sales can have thousands of items).
+  const go = (patch: Partial<InventoryFilters>) => {
+    const next = { ...filters, page: 1, ...patch };
+    setSelected(new Set());
+    setAllMatching(false);
+    startTransition(() => router.replace(`${pathname}${toQuery(next)}`, { scroll: false }));
+  };
+
+  // Debounced search.
+  const first = useRef(true);
   useEffect(() => {
-    const url = `/sales/${saleId}${toQuery(f)}`;
-    if (window.location.pathname + window.location.search !== url) window.history.replaceState(null, "", url);
-  }, [f, saleId]);
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (q === filters.q) return;
+    const t = setTimeout(() => go({ q }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to typing
+  }, [q]);
 
   // Return to the same scroll position after opening an item.
   useEffect(() => {
@@ -119,54 +147,26 @@ export function Inventory({ saleId, items, initialFilters }: { saleId: string; i
     } catch {}
   };
 
-  const analyzing = items.some((i) => i.status === "analyzing");
   useEffect(() => {
-    if (!analyzing) return;
-    const t = setInterval(() => router.refresh(), 3000);
+    if (!page.analyzing) return;
+    const t = setInterval(() => router.refresh(), 4000);
     return () => clearInterval(t);
-  }, [analyzing, router]);
+  }, [page.analyzing, router]);
 
-  const categories = useMemo(() => [...new Set(items.map((i) => i.category).filter(Boolean) as string[])].sort(), [items]);
-  const rooms = useMemo(() => [...new Set(items.map((i) => i.location).filter(Boolean) as string[])].sort(), [items]);
-
-  const visible = useMemo(() => {
-    const q = f.q.trim().toLowerCase();
-    const show = SHOWS.find((x) => x.id === f.show)!;
-    const list = items.filter((i) => {
-      if (!show.match(i)) return false;
-      if (f.category && i.category !== f.category) return false;
-      if (f.room && i.location !== f.room) return false;
-      if (f.attention && !needsAttention(i)) return false;
-      if (!q) return true;
-      return [i.title, i.quick_label, i.brand, i.model, i.category, i.location, itemNumber(i.item_number), String(i.item_number)]
-        .filter(Boolean)
-        .some((v) => v!.toLowerCase().includes(q));
+  const extraFilters = (filters.category ? 1 : 0) + (filters.room ? 1 : 0) + (filters.attention ? 1 : 0);
+  const pageIds = page.items.map((i) => i.id);
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      setAllMatching(false);
+      return n;
     });
-    const sorted = [...list];
-    switch (f.sort) {
-      case "recent":
-        sorted.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-        break;
-      case "price_desc":
-        sorted.sort((a, b) => price(b) - price(a));
-        break;
-      case "price_asc":
-        sorted.sort((a, b) => (price(a) < 0 ? 1 : price(b) < 0 ? -1 : price(a) - price(b)));
-        break;
-      case "status":
-        sorted.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.item_number - b.item_number);
-        break;
-      case "number":
-        sorted.sort((a, b) => a.item_number - b.item_number);
-        break;
-    }
-    return sorted;
-  }, [items, f]);
+  const target: BulkTarget | null = allMatching ? { filter: filters, count: page.filteredTotal } : selected.size ? { ids: [...selected], count: selected.size } : null;
 
-  const update = (patch: Partial<InventoryFilters>) => setF((x) => ({ ...x, ...patch }));
-  const extraFilters = (f.category ? 1 : 0) + (f.room ? 1 : 0) + (f.attention ? 1 : 0);
-
-  if (items.length === 0) {
+  if (page.total === 0) {
     return (
       <EmptyState
         icon={<Camera className="size-6" aria-hidden />}
@@ -177,35 +177,32 @@ export function Inventory({ saleId, items, initialFilters }: { saleId: string; i
           </ButtonLink>
         }
       >
-        Photograph your first item and EstateAssistant will help organize the rest.
+        Photograph your first item, or import a whole folder of photos at once.
       </EmptyState>
     );
   }
 
   return (
-    <div>
+    <div className={cn(pending && "opacity-70 transition-opacity")} aria-busy={pending || undefined}>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div role="tablist" aria-label="Filter items" className="flex gap-1 overflow-x-auto rounded-lg bg-stone-100 p-1">
-          {SHOWS.map((s) => {
-            const count = items.filter(s.match).length;
-            return (
-              <button
-                key={s.id}
-                role="tab"
-                aria-selected={f.show === s.id}
-                onClick={() => update({ show: s.id })}
-                className={cn("flex h-10 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors", f.show === s.id ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900")}
-              >
-                {s.label}
-                <span className="rounded bg-stone-200/70 px-1.5 text-xs tabular-nums text-stone-700">{count}</span>
-              </button>
-            );
-          })}
+          {SHOWS.filter((s) => s.id !== "mine" || page.counts.mine > 0).map((s) => (
+            <button
+              key={s.id}
+              role="tab"
+              aria-selected={filters.show === s.id}
+              onClick={() => go({ show: s.id })}
+              className={cn("flex h-10 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors", filters.show === s.id ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900")}
+            >
+              {s.label}
+              <span className="rounded bg-stone-200/70 px-1.5 text-xs tabular-nums text-stone-700">{page.counts[s.id]}</span>
+            </button>
+          ))}
         </div>
         <div className="flex gap-2">
           <div className="relative min-w-0 flex-1 lg:w-64 lg:flex-none">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" aria-hidden />
-            <Input type="search" value={f.q} onChange={(e) => update({ q: e.target.value })} placeholder="Search title, brand, room, #" aria-label="Search items" className="pl-9" />
+            <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, brand, room, #" aria-label="Search items" className="pl-9" />
           </div>
           <button
             type="button"
@@ -234,26 +231,26 @@ export function Inventory({ saleId, items, initialFilters }: { saleId: string; i
       {moreOpen ? (
         <div id="more-filters" className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-stone-200 bg-white p-3 sm:flex sm:flex-wrap sm:items-center">
           <label className="col-span-2 flex min-h-11 items-center gap-2 text-sm text-stone-700 sm:col-span-1 sm:mr-2">
-            <input type="checkbox" className="size-5 accent-brand-600" checked={f.attention} onChange={(e) => update({ attention: e.target.checked })} />
+            <input type="checkbox" className="size-5 accent-brand-600" checked={filters.attention} onChange={(e) => go({ attention: e.target.checked })} />
             Needs attention only
           </label>
-          <Select value={f.category} onChange={(e) => update({ category: e.target.value })} aria-label="Category" className="sm:w-48">
+          <Select value={filters.category} onChange={(e) => go({ category: e.target.value })} aria-label="Category" className="sm:w-48">
             <option value="">All categories</option>
-            {categories.map((c) => (
+            {page.categories.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
             ))}
           </Select>
-          <Select value={f.room} onChange={(e) => update({ room: e.target.value })} aria-label="Room" className="sm:w-40">
+          <Select value={filters.room} onChange={(e) => go({ room: e.target.value })} aria-label="Room" className="sm:w-40">
             <option value="">All rooms</option>
-            {rooms.map((r) => (
+            {page.rooms.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
             ))}
           </Select>
-          <Select value={f.sort} onChange={(e) => update({ sort: e.target.value as Sort })} aria-label="Sort items" className="col-span-2 sm:w-44">
+          <Select value={filters.sort} onChange={(e) => go({ sort: e.target.value as Sort })} aria-label="Sort items" className="col-span-2 sm:w-44">
             <option value="recent">Recently added</option>
             <option value="number">Item #</option>
             <option value="status">Status</option>
@@ -261,31 +258,110 @@ export function Inventory({ saleId, items, initialFilters }: { saleId: string; i
             <option value="price_asc">Price low–high</option>
           </Select>
           {extraFilters ? (
-            <button type="button" className="col-span-2 min-h-10 text-sm font-medium text-brand-700 underline sm:ml-auto" onClick={() => update({ category: "", room: "", attention: false })}>
+            <button type="button" className="col-span-2 min-h-10 text-sm font-medium text-brand-700 underline sm:ml-auto" onClick={() => go({ category: "", room: "", attention: false })}>
               Clear filters
             </button>
           ) : null}
         </div>
       ) : null}
 
-      <p className="mt-3 text-xs text-stone-500" aria-live="polite">
-        Showing {visible.length} of {items.length}
-      </p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+        <div className="flex flex-wrap items-center gap-3">
+          {canBulk && page.items.length ? (
+            <label className="flex min-h-9 items-center gap-2 text-sm text-stone-700">
+              <input
+                type="checkbox"
+                className="size-5 accent-brand-600"
+                checked={allOnPage}
+                onChange={(e) => {
+                  setAllMatching(false);
+                  setSelected(e.target.checked ? new Set(pageIds) : new Set());
+                }}
+                aria-label="Select all items on this page"
+              />
+              Select page
+            </label>
+          ) : null}
+          {canBulk && allOnPage && page.filteredTotal > page.items.length && !allMatching ? (
+            <button type="button" className="text-sm font-medium text-brand-700 underline" onClick={() => setAllMatching(true)}>
+              Select all {page.filteredTotal.toLocaleString()} matching
+            </button>
+          ) : null}
+          <span aria-live="polite" data-testid="showing-count">
+            {page.filteredTotal === 0
+              ? `0 of ${page.total.toLocaleString()}`
+              : `Showing ${((page.number - 1) * 60 + 1).toLocaleString()}–${((page.number - 1) * 60 + page.items.length).toLocaleString()} of ${page.filteredTotal.toLocaleString()}${page.filteredTotal !== page.total ? ` (${page.total.toLocaleString()} total)` : ""}`}
+          </span>
+        </div>
+        <Pager page={page} onGo={(n) => go({ page: n })} />
+      </div>
 
-      {visible.length === 0 ? (
+      {page.items.length === 0 ? (
         <p className="mt-10 text-center text-sm text-stone-500">No items match. Try a different filter or search.</p>
       ) : view === "grid" ? (
         <ul className="mt-2 grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4" aria-label="Items">
-          {visible.map((i) => (
-            <li key={i.id}>
+          {page.items.map((i) => (
+            <li key={i.id} className="relative">
               <ItemCard saleId={saleId} item={i} onOpen={rememberScroll} />
+              {canBulk ? <SelectBox checked={allMatching || selected.has(i.id)} onChange={() => toggle(i.id)} label={`Select item ${itemNumber(i.item_number)}`} className="absolute right-2 top-2" /> : null}
             </li>
           ))}
         </ul>
       ) : (
-        <ItemTable saleId={saleId} items={visible} onOpen={rememberScroll} />
+        <ItemTable saleId={saleId} items={page.items} onOpen={rememberScroll} selectable={canBulk} isSelected={(id) => allMatching || selected.has(id)} onToggle={toggle} />
       )}
+
+      {page.count > 1 ? (
+        <div className="mt-4 flex justify-end">
+          <Pager page={page} onGo={(n) => go({ page: n })} />
+        </div>
+      ) : null}
+
+      {canBulk && target ? (
+        <BulkBar
+          saleId={saleId}
+          target={target}
+          categories={page.categories}
+          rooms={page.rooms}
+          members={members}
+          onDone={() => {
+            setSelected(new Set());
+            setAllMatching(false);
+            router.refresh();
+          }}
+          onRefresh={() => router.refresh()}
+          onClear={() => {
+            setSelected(new Set());
+            setAllMatching(false);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function Pager({ page, onGo }: { page: InventoryPage; onGo: (n: number) => void }) {
+  if (page.count <= 1) return null;
+  return (
+    <nav aria-label="Pages" className="flex items-center gap-1">
+      <button type="button" disabled={page.number <= 1} onClick={() => onGo(page.number - 1)} className="grid size-9 place-items-center rounded-lg border border-stone-300 bg-white disabled:opacity-40" aria-label="Previous page">
+        <ChevronLeft className="size-4" aria-hidden />
+      </button>
+      <span className="px-2 text-sm tabular-nums text-stone-700">
+        Page {page.number} of {page.count}
+      </span>
+      <button type="button" disabled={page.number >= page.count} onClick={() => onGo(page.number + 1)} className="grid size-9 place-items-center rounded-lg border border-stone-300 bg-white disabled:opacity-40" aria-label="Next page">
+        <ChevronRight className="size-4" aria-hidden />
+      </button>
+    </nav>
+  );
+}
+
+function SelectBox({ checked, onChange, label, className }: { checked: boolean; onChange: () => void; label: string; className?: string }) {
+  return (
+    <label className={cn("grid size-9 cursor-pointer place-items-center rounded-lg bg-white/95 shadow-sm ring-1 ring-stone-200", className)}>
+      <input type="checkbox" className="size-5 accent-brand-600" checked={checked} onChange={onChange} aria-label={label} />
+    </label>
   );
 }
 
@@ -301,6 +377,8 @@ function Thumb({ item, className }: { item: InventoryItem; className?: string })
 }
 
 function Warnings({ item }: { item: InventoryItem }) {
+  if (item.sell_status === "sold") return <Badge tone="green">Sold</Badge>;
+  if (item.sell_status === "held") return <Badge tone="blue">On hold</Badge>;
   if (item.status === "approved") return null;
   return (
     <div className="flex flex-wrap gap-1">
@@ -332,6 +410,14 @@ function PriceLine({ item }: { item: InventoryItem }) {
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-lg font-semibold tabular-nums text-stone-900">{formatMoney(item.approved_price)}</span>
         <span className="text-xs text-stone-500">approved{lot}</span>
+      </div>
+    );
+  }
+  if (item.draft_price != null) {
+    return (
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-lg font-semibold tabular-nums text-stone-700">{formatMoney(item.draft_price)}</span>
+        <span className="text-xs text-stone-500">draft price{lot}</span>
       </div>
     );
   }
@@ -387,13 +473,28 @@ function ItemCard({ saleId, item, onOpen }: { saleId: string; item: InventoryIte
   );
 }
 
-function ItemTable({ saleId, items, onOpen }: { saleId: string; items: InventoryItem[]; onOpen: () => void }) {
+function ItemTable({
+  saleId,
+  items,
+  onOpen,
+  selectable,
+  isSelected,
+  onToggle,
+}: {
+  saleId: string;
+  items: InventoryItem[];
+  onOpen: () => void;
+  selectable: boolean;
+  isSelected: (id: string) => boolean;
+  onToggle: (id: string) => void;
+}) {
   return (
     <>
       <ul className="mt-2 divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 bg-white md:hidden" aria-label="Items">
         {items.map((i) => (
-          <li key={i.id}>
-            <Link href={`/sales/${saleId}/items/${i.id}`} onClick={onOpen} className="flex min-h-16 items-center gap-3 p-3">
+          <li key={i.id} className="flex items-center">
+            {selectable ? <SelectBox checked={isSelected(i.id)} onChange={() => onToggle(i.id)} label={`Select item ${itemNumber(i.item_number)}`} className="ml-2 shrink-0" /> : null}
+            <Link href={`/sales/${saleId}/items/${i.id}`} onClick={onOpen} className="flex min-h-16 min-w-0 flex-1 items-center gap-3 p-3">
               <Thumb item={i} className="size-14 shrink-0 rounded-lg" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-stone-900">
@@ -414,6 +515,11 @@ function ItemTable({ saleId, items, onOpen }: { saleId: string; items: Inventory
         <table className="w-full text-left text-sm">
           <thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
             <tr>
+              {selectable ? (
+                <th scope="col" className="w-10 px-3 py-2.5">
+                  <span className="sr-only">Select</span>
+                </th>
+              ) : null}
               <th scope="col" className="px-3 py-2.5 font-medium">#</th>
               <th scope="col" className="px-3 py-2.5 font-medium">Item</th>
               <th scope="col" className="px-3 py-2.5 font-medium">Room</th>
@@ -427,6 +533,11 @@ function ItemTable({ saleId, items, onOpen }: { saleId: string; items: Inventory
           <tbody className="divide-y divide-stone-100">
             {items.map((i) => (
               <tr key={i.id} className="hover:bg-stone-50">
+                {selectable ? (
+                  <td className="px-3 py-2">
+                    <input type="checkbox" className="size-5 accent-brand-600" checked={isSelected(i.id)} onChange={() => onToggle(i.id)} aria-label={`Select item ${itemNumber(i.item_number)}`} />
+                  </td>
+                ) : null}
                 <td className="px-3 py-2 font-mono text-stone-500">{itemNumber(i.item_number)}</td>
                 <td className="px-3 py-2">
                   <Link href={`/sales/${saleId}/items/${i.id}`} onClick={onOpen} className="flex items-center gap-3 font-medium text-stone-900 hover:underline">

@@ -2,10 +2,12 @@ import { CheckCircle2, CircleSlash, FlaskConical, Hand } from "lucide-react";
 import { brand } from "@/config/brand";
 import { LoadDemoButton } from "@/components/sales/load-demo-button";
 import { CheckButton, SimulateFailures } from "@/components/settings/settings-client";
+import { CompanySettings } from "@/components/settings/company-settings";
+import { DEFAULT_COMMISSION_PCT } from "@/config/estimates";
+import { resolveAssumptions } from "@/lib/estimates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
-import { getRequestContext } from "@/lib/auth/context";
-import { getRepo } from "@/lib/db";
+import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { integrationStatuses } from "@/lib/integrations";
 
 export const dynamic = "force-dynamic";
@@ -14,17 +16,25 @@ export const metadata = { title: "Settings" };
 const TONE = { connected: "green", configured: "green", missing: "neutral", demo: "amber", manual: "blue" } as const;
 
 export default async function SettingsPage() {
-  const ctx = await getRequestContext();
-  const repo = await getRepo();
-  const workspace = await repo.getWorkspace(ctx.workspaceId);
+  const ctx = await requirePageContext("company_settings");
+  const workspace = await getCompany(ctx.workspaceId);
   const statuses = integrationStatuses();
 
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Settings</h1>
-        <p className="mt-1 text-sm text-stone-600">Integrations and prototype status. Secret values are never shown.</p>
+        <p className="mt-1 text-sm text-stone-600">Company defaults, integrations and prototype status. Secret values are never shown.</p>
       </div>
+
+      <CompanySettings
+        name={workspace.name}
+        commissionPct={workspace.settings.commission_pct ?? DEFAULT_COMMISSION_PCT}
+        fees={workspace.settings.default_fees ?? []}
+        assumptions={resolveAssumptions(workspace.settings.assumptions)}
+        reportIntro={workspace.settings.report_intro ?? ""}
+        reportMethodology={workspace.settings.report_methodology ?? ""}
+      />
 
       <section aria-labelledby="int-heading" className="space-y-3">
         <h2 id="int-heading" className="text-lg font-semibold text-stone-900">
@@ -73,7 +83,7 @@ export default async function SettingsPage() {
             <div className="border-t border-stone-100 pt-4">
               <p className="mb-2 text-sm font-medium text-stone-800">Demo sale</p>
               <LoadDemoButton label="Open demo sale" />
-              <p className="mt-2 text-xs text-stone-500">Creates the Maple Street demo sale if it doesn&apos;t exist. Demo photos are illustrations and demo comparables are fixtures.</p>
+              <p className="mt-2 text-xs text-stone-500">Adds the Maple Street sample sale to this company if it doesn&apos;t exist. Demo photos are illustrations and demo comparables are fixtures.</p>
             </div>
           </div>
         </Card>

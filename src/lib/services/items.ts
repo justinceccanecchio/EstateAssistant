@@ -1,10 +1,14 @@
 import "server-only";
+import { ServiceError } from "../errors";
 import { randomUUID } from "node:crypto";
 import { AiError, getAiProvider } from "../ai";
 import { analysisToFields, AI_EDITABLE_FIELDS, normalizeAnalysis } from "../ai/normalize";
 import { ANALYSIS_PROMPT_VERSION, PRICING_PROMPT_VERSION } from "../ai/prompts";
 import { approvalChecks, blockingChecks, missingAcknowledgements } from "../approval";
-import type { RequestContext } from "../auth/context";
+import { getCompany, type RequestContext } from "../auth/context";
+import { can, STAFF_ITEM_FIELDS } from "../auth/permissions";
+import { assertCanAnalyze } from "../billing/entitlements";
+import { findHistoryComparables } from "./history";
 import { configuredProviders } from "../comps";
 import { manualComparable } from "../comps/providers/manual";
 import { getRepo, getStorage } from "../db";
@@ -18,15 +22,7 @@ import { canTransition, reviewStatusFor } from "../status";
 import type { ApprovalRecord, Comparable, FieldSource, Item, ItemPhoto, ItemStatus, PricingOutput, Sale } from "../types";
 import { isDemoPath, loadImagesForAi, MAX_ANALYSIS_PHOTOS } from "./photos";
 
-export class ServiceError extends Error {
-  constructor(
-    message: string,
-    public status = 400,
-    public details?: unknown,
-  ) {
-    super(message);
-  }
-}
+export { ServiceError };
 
 export const APPROVED_LOCK_MESSAGE = "This item is approved. Reopen it to make changes.";
 
@@ -123,6 +119,11 @@ const UNCOUNTED = new Set(["draft_price", "location"]);
 
 /** Apply operator edits. Every change is recorded as a revision; AI drafts are never overwritten in history. */
 export async function updateItemFields(ctx: RequestContext, itemId: string, input: UpdateItemInput): Promise<Item> {
+  if (!can(ctx.role, "edit_items")) {
+    const blocked = Object.keys(input).filter((k) => !STAFF_ITEM_FIELDS.has(k));
+    if (blocked.length) throw new ServiceError("Your role can capture items but not edit their details or prices.", 403);
+  }
+  if (("draft_price" in input || "approved_price" in input) && !can(ctx.role, "price")) throw new ServiceError("Your role can't set prices.", 403);
   const item = await loadItem(ctx, itemId);
   const repo = await getRepo();
   const patch: ItemPatch = {};
@@ -268,7 +269,11 @@ export function staleAnalysisMs() {
  * simultaneous requests can never start duplicate runs. If a run is already
  * in flight, its id is returned. The caller schedules runAnalysis().
  */
-export async function queueAnalysis(ctx: RequestContext, itemId: string): Promise<{ runId: string; alreadyRunning: boolean; item: Item }> {
+export async function queueAnalysis(
+  ctx: RequestContext,
+  itemId: string,
+  opts: { skipAllowanceCheck?: boolean } = {},
+): Promise<{ runId: string; jobId: string | null; alreadyRunning: boolean; item: Item }> {
   const item = await loadItem(ctx, itemId);
   assertEditable(item);
   const repo = await getRepo();
@@ -276,15 +281,24 @@ export async function queueAnalysis(ctx: RequestContext, itemId: string): Promis
   if (!photos.length) throw new ServiceError("Add at least one photo before analysis.");
   if (!canTransition(item.status, "analyzing")) throw new ServiceError("This item can't be analyzed right now.", 409);
 
+  // An item waiting in the queue, or being analyzed within its lease, is left alone.
+  const nowIso = new Date().toISOString();
+  const active = await repo.selectRows("analysis_jobs", { match: { item_id: item.id }, in: { field: "status", values: ["queued", "running"] } });
+  const live = active.find((j) => j.status === "queued" || (j.locked_until ?? "") > nowIso);
+  if (live) return { runId: live.run_id ?? "", jobId: live.id, alreadyRunning: true, item };
+
+  if (!opts.skipAllowanceCheck) await assertCanAnalyze(await getCompany(item.workspace_id), 1);
+
   const runId = randomUUID();
-  const startedAt = new Date().toISOString();
   const staleBefore = new Date(Date.now() - staleAnalysisMs()).toISOString();
-  const claimed = await repo.claimAnalysisRun(item.id, runId, startedAt, staleBefore);
+  const claimed = await repo.claimAnalysisRun(item.id, runId, nowIso, staleBefore);
   if (!claimed) {
     const current = (await repo.getItem(item.id))!;
     if (current.status === "approved") throw new ServiceError(APPROVED_LOCK_MESSAGE, 409);
-    return { runId: current.current_analysis_run_id ?? "", alreadyRunning: true, item: current };
+    return { runId: current.current_analysis_run_id ?? "", jobId: null, alreadyRunning: true, item: current };
   }
+  // A stalled job (worker gone past its lease) is superseded by the new run.
+  for (const j of active) await repo.updateRow("analysis_jobs", j.id, { status: "canceled", last_error: "Superseded by a retry" });
 
   const provider = getAiProvider();
   const selected = photosForAnalysis(item, photos);
@@ -309,13 +323,25 @@ export async function queueAnalysis(ctx: RequestContext, itemId: string): Promis
     input_tokens: null,
     output_tokens: null,
     estimated_cost_usd: null,
-    started_at: startedAt,
+    started_at: nowIso,
     completed_at: null,
+  });
+  const job = await repo.insertRow("analysis_jobs", {
+    org_id: item.workspace_id,
+    sale_id: item.sale_id,
+    item_id: item.id,
+    status: "queued",
+    run_id: runId,
+    attempts: 0,
+    max_attempts: 3,
+    run_after: nowIso,
+    locked_until: null,
+    last_error: null,
   });
   if (item.status === "error" || item.ai_status === "queued" || item.ai_status === "running") {
     await log(claimed, "analysis_retried", "Analysis restarted");
   }
-  return { runId, alreadyRunning: false, item: claimed };
+  return { runId, jobId: job.id, alreadyRunning: false, item: claimed };
 }
 
 /**
@@ -324,15 +350,18 @@ export async function queueAnalysis(ctx: RequestContext, itemId: string): Promis
  * overwrite newer results. The item stays "analyzing" until pricing is done,
  * and always ends reviewable or in an explicit error state.
  */
-export async function runAnalysis(itemId: string, runId: string): Promise<void> {
+export type RunOutcome = "succeeded" | "failed" | "retry" | "superseded";
+
+export async function runAnalysis(itemId: string, runId: string, opts: { canRetry?: (code: string) => boolean } = {}): Promise<RunOutcome> {
   const repo = await getRepo();
   const started = Date.now();
-  const item = await repo.updateItemIfRun(itemId, runId, { ai_status: "running", ai_stage: "reading_photos" });
-  if (!item) return;
+  // analysis_started_at marks when work actually began (not when it was queued).
+  const item = await repo.updateItemIfRun(itemId, runId, { ai_status: "running", ai_stage: "reading_photos", analysis_started_at: new Date(started).toISOString() });
+  if (!item) return "superseded";
 
   try {
     const workspace = await repo.getWorkspace(item.workspace_id);
-    if ((workspace.settings.simulate_ai_failures ?? 0) > 0) {
+    if (workspace && (workspace.settings.simulate_ai_failures ?? 0) > 0) {
       await repo.updateWorkspaceSettings(workspace.id, { simulate_ai_failures: (workspace.settings.simulate_ai_failures ?? 1) - 1 });
       throw new AiError("simulated");
     }
@@ -355,9 +384,23 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
       throw new AiError("malformed", err instanceof Error ? err.message : undefined);
     }
 
+    // Usage for billing and cost tracking (recorded even if the run is later superseded: the call happened).
+    await repo.insertRow("usage_events", {
+      org_id: item.workspace_id,
+      kind: "item_analysis",
+      sale_id: item.sale_id,
+      item_id: item.id,
+      billable: true,
+      input_tokens: result.usage?.input_tokens ?? null,
+      output_tokens: result.usage?.output_tokens ?? null,
+      cost_usd: result.usage?.estimated_cost_usd ?? null,
+    });
+    const company = await repo.getWorkspace(item.workspace_id);
+    if (company) void import("../billing/stripe").then((m) => m.reportOverageIfNeeded(company));
+
     // Re-read: the operator may have edited fields while the AI was working.
     const fresh = await repo.getItem(item.id);
-    if (!fresh || fresh.current_analysis_run_id !== runId) return;
+    if (!fresh || fresh.current_analysis_run_id !== runId) return "superseded";
 
     const fields = analysisToFields(analysis);
     const patch: ItemPatch = {};
@@ -389,7 +432,7 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
       ai_stage: "finding_comparables",
       // ai_status stays "running" and status stays "analyzing" until pricing finishes.
     });
-    if (!updated) return; // superseded
+    if (!updated) return "superseded";
     await repo.insertRevisions(revisions.map((r) => ({ ...r, item_id: updated.id, source: "ai" as const })));
     await repo.updateAnalysisRun(runId, {
       status: "succeeded",
@@ -409,7 +452,7 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
     // Continue the pipeline — each stage re-checks that this run is still current.
     try {
       await autoSearchComparables(updated, runId).catch((err) => console.error("auto comps failed", err));
-      if (!(await repo.updateItemIfRun(updated.id, runId, { ai_stage: "pricing" }))) return;
+      if (!(await repo.updateItemIfRun(updated.id, runId, { ai_stage: "pricing" }))) return "superseded";
       await generatePricing(updated.id, undefined, { runId });
     } catch (err) {
       console.error("auto pricing failed", err);
@@ -420,6 +463,7 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
         await repo.updateItemIfRun(updated.id, runId, { status: "needs_review", ai_status: "succeeded", ai_stage: null });
       }
     }
+    return "succeeded";
   } catch (err) {
     const aiErr = err instanceof AiError ? err : new AiError("unknown", err instanceof Error ? err.message : String(err));
     console.error(`analysis failed for item ${itemId}:`, aiErr.code, aiErr.message);
@@ -432,8 +476,14 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
         completed_at: new Date().toISOString(),
       })
       .catch(() => undefined);
+    if (opts.canRetry?.(aiErr.code)) {
+      // Temporary problem (busy, timeout, outage): the queue will try again shortly.
+      const back = await repo.updateItemIfRun(itemId, runId, { ai_status: "queued", ai_stage: "queued", ai_error: null });
+      return back ? "retry" : "superseded";
+    }
     const failed = await repo.updateItemIfRun(itemId, runId, { status: "error", ai_status: "failed", ai_stage: null, ai_error: aiErr.userMessage });
     if (failed) await log(failed, "analysis_failed", `AI analysis failed: ${aiErr.userMessage}`, { run_id: runId, code: aiErr.code });
+    return failed ? "failed" : "superseded";
   }
 }
 
@@ -506,7 +556,7 @@ export async function searchComparables(ctx: RequestContext, itemId: string, ter
 }
 
 async function autoSearchComparables(item: Item, runId: string) {
-  if (!configuredProviders().length || !item.search_terms.length) return;
+  if (!item.search_terms.length && !item.title) return;
   const repo = await getRepo();
   const existing = await repo.listComparables(item.id);
   if (existing.some((c) => c.source_type !== "manual")) return; // already searched once
@@ -520,6 +570,22 @@ async function runComparableSearch(item: Item, terms?: string[], runId?: string)
   const searchTerms = (terms?.length ? terms : item.search_terms).filter(Boolean);
   if (!searchTerms.length && (item.title || item.quick_label)) searchTerms.push((item.title ?? item.quick_label)!);
   const result: CompSearchResult = { added: 0, providers: [] };
+
+  // The company's own sold history: always available, the most relevant evidence it has.
+  try {
+    const history = await findHistoryComparables(item, searchTerms, 6);
+    if (runId && (await repo.getItem(item.id))?.current_analysis_run_id !== runId) return result;
+    const existing = await repo.listComparables(item.id);
+    const seen = new Set(existing.map((c) => c.external_id).filter(Boolean));
+    const fresh = history.filter((c) => !seen.has(c.external_id));
+    const created = await repo.addComparables(fresh.map((c) => ({ ...c, item_id: item.id })));
+    result.added += created.length;
+    result.providers.push({ id: "company_history", name: "Your past sales", added: created.length, error: null });
+    if (created.length) await log(item, "comparables_found", `${created.length} sold record${created.length === 1 ? "" : "s"} found in your past sales`);
+  } catch (err) {
+    result.providers.push({ id: "company_history", name: "Your past sales", added: 0, error: err instanceof Error ? err.message : "Search failed" });
+  }
+
   for (const p of providers) {
     try {
       const found = await p.search({ terms: searchTerms, item, limit: 8 });
@@ -594,6 +660,18 @@ export async function generatePricing(
       providerName = provider.name === "mock" ? "rules" : provider.name;
       model = result.model;
       usage = result.usage;
+      if (provider.name !== "mock") {
+        await repo.insertRow("usage_events", {
+          org_id: item.workspace_id,
+          kind: "pricing",
+          sale_id: item.sale_id,
+          item_id: item.id,
+          billable: false,
+          input_tokens: result.usage?.input_tokens ?? null,
+          output_tokens: result.usage?.output_tokens ?? null,
+          cost_usd: result.usage?.estimated_cost_usd ?? null,
+        });
+      }
     } catch (err) {
       aiFailure = err instanceof AiError ? err.userMessage : "AI pricing failed.";
       const { warnings: _w, ...rules } = rulesRecommendation(item, comps);

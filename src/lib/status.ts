@@ -40,8 +40,8 @@ export function reviewStatusFor(item: Pick<Item, "specialist_review" | "suggeste
   return "needs_review";
 }
 
-/** Analysis runs older than this are treated as abandoned and may be retried. */
-export const STALE_ANALYSIS_MS = 3 * 60 * 1000;
+/** Running analyses older than this are treated as abandoned and may be retried. */
+export const STALE_ANALYSIS_MS = 5 * 60 * 1000;
 /** After this long the UI tells the operator analysis is slower than usual. */
 export const SLOW_ANALYSIS_MS = 45 * 1000;
 
@@ -51,13 +51,17 @@ export function isAnalysisInFlight(item: Pick<Item, "ai_status" | "analysis_star
   return now - new Date(item.analysis_started_at).getTime() < staleMs;
 }
 
-/** Elapsed-time-aware analysis state for display. */
+/**
+ * Elapsed-time-aware analysis state for display. An item waiting in the
+ * queue is "queued" however long it waits; only running work can stall.
+ */
 export function analysisTiming(
-  item: Pick<Item, "status" | "analysis_started_at">,
+  item: Pick<Item, "status" | "analysis_started_at"> & Partial<Pick<Item, "ai_status">>,
   now = Date.now(),
   staleMs = STALE_ANALYSIS_MS,
-): "none" | "running" | "slow" | "stalled" {
+): "none" | "queued" | "running" | "slow" | "stalled" {
   if (item.status !== "analyzing") return "none";
+  if (item.ai_status === "queued") return "queued";
   const started = item.analysis_started_at ? new Date(item.analysis_started_at).getTime() : now;
   const elapsed = now - started;
   if (elapsed >= staleMs) return "stalled";

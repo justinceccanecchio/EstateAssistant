@@ -1,17 +1,13 @@
-import { getRequestContext } from "@/lib/auth/context";
 import { csvFilename } from "@/lib/csv";
 import { getRepo } from "@/lib/db";
-import { handle } from "@/lib/http";
+import { route } from "@/lib/http";
 import { renderInventoryPdf } from "@/lib/pdf/inventory-report";
 import { loadSale } from "@/lib/services/items";
 
 export const maxDuration = 60;
 
-export async function GET(req: Request, ctx: RouteContext<"/api/sales/[saleId]/export/pdf">) {
-  return handle(async () => {
-    const { saleId } = await ctx.params;
-    const rc = await getRequestContext();
-    const sale = await loadSale(rc, saleId);
+export const GET = route<{ saleId: string }>({ perm: "view" }, async ({ ctx: rc, req, params }) => {
+    const sale = await loadSale(rc, params.saleId);
     const repo = await getRepo();
     const includeNotes = new URL(req.url).searchParams.get("notes") === "1";
     const [items, photos] = await Promise.all([repo.listItems(sale.id), repo.listSalePhotos(sale.id)]);
@@ -26,5 +22,4 @@ export async function GET(req: Request, ctx: RouteContext<"/api/sales/[saleId]/e
         "Cache-Control": "no-store",
       },
     });
-  });
-}
+});

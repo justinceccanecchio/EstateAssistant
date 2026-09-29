@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/client/api";
 import type { Sale } from "@/lib/types";
 
-type Values = { name: string; address: string; city: string; state: string; zip: string; start_date: string; end_date: string; notes: string };
+type Values = { name: string; address: string; city: string; state: string; zip: string; start_date: string; end_date: string; notes: string; client_name: string; mode: "full" | "walkthrough" };
 
 export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void }) {
   const router = useRouter();
@@ -22,6 +22,8 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
     start_date: sale?.start_date ?? "",
     end_date: sale?.end_date ?? "",
     notes: sale?.notes ?? "",
+    client_name: sale?.client_name ?? "",
+    mode: sale?.mode ?? "full",
   });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -36,14 +38,16 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
     setSaving(true);
     try {
       if (sale) {
-        await api(`/api/sales/${sale.id}`, { method: "PATCH", json: values });
+        const { mode: _mode, ...patch } = values;
+        void _mode;
+        await api(`/api/sales/${sale.id}`, { method: "PATCH", json: patch });
         toast("Sale updated");
         router.refresh();
         onDone?.();
         setSaving(false);
       } else {
         const created = await api<{ sale: Sale }>("/api/sales", { method: "POST", json: values });
-        router.push(`/sales/${created.sale.id}`);
+        router.push(values.mode === "walkthrough" ? `/sales/${created.sale.id}/estimate` : `/sales/${created.sale.id}`);
       }
     } catch (err) {
       toast((err as Error).message, "error");
@@ -68,6 +72,32 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
           maxLength={120}
           className="h-12 text-base"
         />
+      </Field>
+
+      {!sale ? (
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium text-stone-700">What kind of job is this?</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                ["full", "Full sale", "Photograph and price every item, then sell."],
+                ["walkthrough", "Walkthrough estimate", "Quick visit for a prospective client: key items plus rough counts."],
+              ] as const
+            ).map(([id, label, text]) => (
+              <label key={id} className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${values.mode === id ? "border-brand-500 bg-brand-50" : "border-stone-300 bg-white"}`}>
+                <input type="radio" name="mode" value={id} checked={values.mode === id} onChange={() => setValues((v) => ({ ...v, mode: id }))} className="mt-0.5 accent-brand-600" />
+                <span>
+                  <span className="block font-medium text-stone-900">{label}</span>
+                  <span className="text-stone-600">{text}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
+
+      <Field label="Client (optional)" htmlFor="sale-client" hint="Shown on the estimate and settlement reports.">
+        <Input id="sale-client" value={values.client_name} onChange={set("client_name")} maxLength={160} placeholder="e.g. The Hartley family" />
       </Field>
 
       <fieldset className="space-y-4">

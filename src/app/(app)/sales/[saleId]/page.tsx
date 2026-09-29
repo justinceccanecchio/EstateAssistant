@@ -1,21 +1,26 @@
 import Link from "next/link";
-import { ArrowLeft, CalendarDays, Camera, Download, ListChecks, MapPin, Printer } from "lucide-react";
-import { Inventory, type InventoryItem } from "@/components/sales/inventory";
+import { ArrowLeft, BarChart3, CalendarDays, Camera, Download, ImagePlus, ListChecks, MapPin, Printer, Receipt, ShoppingBag } from "lucide-react";
+import { Inventory } from "@/components/sales/inventory";
+import { QueuePanel } from "@/components/sales/queue-panel";
+import { RoomAssignments } from "@/components/sales/room-assignments";
+import { requirePageContext } from "@/lib/auth/context";
+import { can } from "@/lib/auth/permissions";
+import { listMembers } from "@/lib/services/accounts";
+import { saleQueueProgress } from "@/lib/services/queue";
 import { parseFilters } from "@/lib/inventory-filters";
 import { PrepSummary } from "@/components/sales/prep-summary";
 import { SaleDetailsEditor } from "@/components/sales/sale-details-editor";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { formatDateRange, formatMoney, saleLocation } from "@/lib/format";
-import { photoUrl } from "@/lib/photo-url";
-import { getSaleWorkspace } from "@/lib/queries";
+import { getSaleInventory, requireSale } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: PageProps<"/sales/[saleId]">) {
   const { saleId } = await params;
   try {
-    const { sale } = await getSaleWorkspace(saleId);
+    const sale = await requireSale(saleId);
     return { title: sale.name };
   } catch {
     return { title: "Sale" };
@@ -25,29 +30,10 @@ export async function generateMetadata({ params }: PageProps<"/sales/[saleId]">)
 export default async function SalePage({ params, searchParams }: PageProps<"/sales/[saleId]">) {
   const { saleId } = await params;
   const filters = parseFilters(await searchParams);
-  const { sale, items, primary, photoCounts, stale, stats } = await getSaleWorkspace(saleId);
-  const inventory: InventoryItem[] = items.map((i) => ({
-    id: i.id,
-    item_number: i.item_number,
-    status: i.status,
-    title: i.title,
-    quick_label: i.quick_label,
-    category: i.category,
-    brand: i.brand,
-    model: i.model,
-    suggested_tag_price: i.suggested_tag_price,
-    approved_price: i.approved_price,
-    evidence_quality: i.evidence_quality,
-    specialist_review: i.specialist_review,
-    missing_information: i.missing_information,
-    created_at: i.created_at,
-    quantity: i.quantity,
-    location: i.location,
-    photoUrl: primary[i.id] ? photoUrl(primary[i.id], "thumb") : null,
-    photoCount: photoCounts[i.id] ?? 0,
-    pricingStale: stale[i.id] ?? false,
-  }));
-  const outdated = inventory.filter((i) => i.pricingStale && i.status !== "approved").length;
+  const ctx = await requirePageContext();
+  const { sale, page, stats, outdated } = await getSaleInventory(saleId, filters);
+  const canManage = can(ctx.role, "manage_sales");
+  const [members, progress] = await Promise.all([canManage ? listMembers(ctx.workspaceId) : Promise.resolve([]), saleQueueProgress(sale.id, sale.analysis_paused)]);
   const location = saleLocation(sale);
   const base = `/sales/${sale.id}`;
 
@@ -78,22 +64,52 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
               <SaleDetailsEditor sale={sale} />
             </div>
           </div>
-          <div className="hidden flex-wrap gap-2 sm:flex xl:flex-nowrap">
-            <ButtonLink href={`${base}/items/new`} size="lg" icon={<Camera className="size-5" aria-hidden />}>
+          <div className="hidden flex-wrap gap-2 sm:flex">
+            <ButtonLink href={`${base}/items/new`} icon={<Camera className="size-5" aria-hidden />}>
               Add item
             </ButtonLink>
-            <ButtonLink href={`${base}/review`} size="lg" variant="secondary" icon={<ListChecks className="size-5" aria-hidden />}>
-              Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
+            {canManage ? (
+              <ButtonLink href={`${base}/import`} variant="secondary" icon={<ImagePlus className="size-5" aria-hidden />}>
+                Import photos
+              </ButtonLink>
+            ) : null}
+            {canManage ? (
+              <ButtonLink href={`${base}/review`} variant="secondary" icon={<ListChecks className="size-5" aria-hidden />}>
+                Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
+              </ButtonLink>
+            ) : null}
+            {can(ctx.role, "estimates") ? (
+              <ButtonLink href={`${base}/estimate`} variant="secondary" icon={<BarChart3 className="size-5" aria-hidden />}>
+                Estimate
+              </ButtonLink>
+            ) : null}
+            <ButtonLink href={`${base}/sell`} variant="secondary" icon={<ShoppingBag className="size-5" aria-hidden />}>
+              Sell
             </ButtonLink>
-            <ButtonLink href={`${base}/tags`} size="lg" variant="secondary" icon={<Printer className="size-5" aria-hidden />}>
+            {canManage ? (
+              <ButtonLink href={`${base}/settlement`} variant="secondary" icon={<Receipt className="size-5" aria-hidden />}>
+                Settlement
+              </ButtonLink>
+            ) : null}
+            <ButtonLink href={`${base}/tags`} variant="secondary" icon={<Printer className="size-5" aria-hidden />}>
               Tags
             </ButtonLink>
-            <ButtonLink href={`${base}/export`} size="lg" variant="secondary" icon={<Download className="size-5" aria-hidden />}>
+            <ButtonLink href={`${base}/export`} variant="secondary" icon={<Download className="size-5" aria-hidden />}>
               Export
             </ButtonLink>
           </div>
         </div>
       </div>
+
+      {sale.mode === "walkthrough" ? (
+        <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">
+          Walkthrough estimate: photograph the notable pieces, add rough counts for the rest on the{" "}
+          <Link href={`${base}/estimate`} className="font-medium underline">
+            estimate page
+          </Link>
+          , then give the client a report.
+        </p>
+      ) : null}
 
       <PrepSummary saleId={sale.id} stats={stats} outdated={outdated} />
 
@@ -105,16 +121,26 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
         </p>
       ) : null}
 
-      <Inventory saleId={sale.id} items={inventory} initialFilters={filters} />
+      {progress.total ? <QueuePanel saleId={sale.id} progress={progress} canManage={canManage} /> : null}
+
+      {canManage ? <RoomAssignments saleId={sale.id} rooms={page.roomCounts} assignments={sale.room_assignments} members={members.map((m) => ({ id: m.user_id, name: m.name }))} /> : null}
+
+      <Inventory saleId={sale.id} page={page} filters={filters} canBulk={canManage} members={members.map((m) => ({ id: m.user_id, name: m.name }))} />
 
       <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:hidden">
         <div className="flex gap-2">
           <ButtonLink href={`${base}/items/new`} size="lg" className="flex-1" icon={<Camera className="size-5" aria-hidden />}>
             Add item
           </ButtonLink>
-          <ButtonLink href={`${base}/review`} size="lg" variant="secondary">
-            Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
-          </ButtonLink>
+          {canManage ? (
+            <ButtonLink href={`${base}/review`} size="lg" variant="secondary">
+              Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
+            </ButtonLink>
+          ) : (
+            <ButtonLink href={`${base}/sell`} size="lg" variant="secondary">
+              Sell
+            </ButtonLink>
+          )}
         </div>
       </div>
     </div>

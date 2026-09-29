@@ -1,8 +1,11 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { AuthError, getCompany, getRequestContext, requirePermission, type RequestContext } from "./auth/context";
+import type { Permission } from "./auth/permissions";
+import { assertWritable } from "./billing/entitlements";
 import { NotFoundError } from "./db/repository";
-import { ServiceError } from "./services/items";
+import { ServiceError } from "./errors";
 import { UploadError } from "./services/photos";
 
 /**
@@ -20,14 +23,12 @@ export async function handle(fn: () => Promise<Response | unknown>): Promise<Res
       const field = issue?.path?.join(".");
       return NextResponse.json({ error: issue ? `${field ? `${field}: ` : ""}${issue.message}` : "Invalid input", issues: err.issues }, { status: 400 });
     }
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     if (err instanceof ServiceError) return NextResponse.json({ error: err.message, details: err.details }, { status: err.status });
     if (err instanceof UploadError) return NextResponse.json({ error: err.message }, { status: 400 });
     if (err instanceof NotFoundError) return NextResponse.json({ error: "Not found." }, { status: 404 });
     console.error("[api]", err);
-    return NextResponse.json(
-      { error: "Something went wrong on our side. Your saved data is safe — please try again." },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: "Something went wrong on our side. Your saved data is safe — please try again." }, { status: 500 });
   }
 }
 
@@ -37,4 +38,21 @@ export async function readJson(req: Request): Promise<unknown> {
   } catch {
     throw new ServiceError("Request body must be JSON.");
   }
+}
+
+/**
+ * Authenticated route: resolves the signed-in user and company, checks the
+ * role permission, and (for writes) that the company's plan allows changes.
+ */
+export function route<P = Record<string, never>>(
+  opts: { perm: Permission; write?: boolean },
+  fn: (args: { ctx: RequestContext; req: Request; params: P }) => Promise<unknown>,
+) {
+  return (req: Request, routeCtx: { params: Promise<P> }) =>
+    handle(async () => {
+      const ctx = await getRequestContext();
+      requirePermission(ctx, opts.perm);
+      if (opts.write) assertWritable(await getCompany(ctx.workspaceId));
+      return fn({ ctx, req, params: await routeCtx.params });
+    });
 }

@@ -131,6 +131,8 @@ export const CreateSaleSchema = z
     start_date: optionalDate,
     end_date: optionalDate,
     notes: optionalText(4000),
+    mode: z.enum(["full", "walkthrough"]).optional(),
+    client_name: optionalText(160),
   })
   .refine((s) => !s.start_date || !s.end_date || s.end_date >= s.start_date, {
     message: "End date must be on or after the start date",
@@ -159,6 +161,17 @@ const patchDate = z
   .transform((v) => (v === undefined ? undefined : v ? v : null))
   .refine((v) => v == null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Use YYYY-MM-DD");
 
+export const FeeSchema = z.object({ label: z.string().trim().min(1, "Name the fee").max(80), amount: z.number().min(0).max(1_000_000) });
+const share = z.number().min(0).max(1);
+export const AssumptionsSchema = z
+  .object({
+    sell_through: z.record(z.string().max(80), share).optional(),
+    day_shares: z.array(share).min(1).max(7).optional(),
+    day_discounts: z.array(share).min(1).max(7).optional(),
+    sell_through_band: z.number().min(0).max(0.5).optional(),
+  })
+  .refine((a) => !a.day_shares || !a.day_discounts || a.day_shares.length === a.day_discounts.length, { message: "Each sale day needs a share and a discount", path: ["day_discounts"] });
+
 export const UpdateSaleSchema = z.object({
   name: z.string().trim().min(1, "Give the sale a name").max(120).optional(),
   address: patchText(200),
@@ -169,6 +182,16 @@ export const UpdateSaleSchema = z.object({
   end_date: patchDate,
   notes: patchText(4000),
   status: z.enum(["active", "completed", "archived"]).optional(),
+  mode: z.enum(["full", "walkthrough"]).optional(),
+  client_name: patchText(160),
+  commission_pct: z.number().min(0).max(100).nullable().optional(),
+  fees: z.array(FeeSchema).max(20).optional(),
+  assumptions: AssumptionsSchema.nullable().optional(),
+  report_settings: z
+    .object({ intro: z.string().max(3000).optional(), methodology: z.string().max(3000).optional(), highlight_item_ids: z.array(z.string().max(100)).max(30).optional() })
+    .nullable()
+    .optional(),
+  room_assignments: z.record(z.string().max(100), z.string().max(100)).optional(),
 });
 
 /** Drop undefined keys so a partial update never erases omitted fields. */
@@ -200,6 +223,7 @@ export const UpdateItemSchema = z
     condition_notes: z.string().trim().max(1000).nullable(),
     functional_status: z.enum(FUNCTIONAL_STATUSES),
     quantity: z.coerce.number().int().min(1).max(10000),
+    represents_count: z.coerce.number().int().min(1).max(100000),
     is_group: z.boolean(),
     operator_notes: z.string().trim().max(4000).nullable(),
     quick_label: z.string().trim().max(120).nullable(),

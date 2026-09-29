@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#eceae6"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+<g transform="translate(160 250)"><path d="M0 50 L20 20 L90 15 L120 40 L140 50 L140 75 L0 75 Z" fill="#dc2626"/><circle cx="30" cy="78" r="15" fill="#18181b"/><circle cx="110" cy="78" r="15" fill="#18181b"/><rect x="35" y="25" width="45" height="20" rx="3" fill="#bfdbfe"/></g><g transform="translate(330 320)"><path d="M0 50 L20 20 L90 15 L120 40 L140 50 L140 75 L0 75 Z" fill="#2563eb"/><circle cx="30" cy="78" r="15" fill="#18181b"/><circle cx="110" cy="78" r="15" fill="#18181b"/><rect x="35" y="25" width="45" height="20" rx="3" fill="#bfdbfe"/></g><g transform="translate(500 250)"><path d="M0 50 L20 20 L90 15 L120 40 L140 50 L140 75 L0 75 Z" fill="#16a34a"/><circle cx="30" cy="78" r="15" fill="#18181b"/><circle cx="110" cy="78" r="15" fill="#18181b"/><rect x="35" y="25" width="45" height="20" rx="3" fill="#bfdbfe"/></g>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Die-cast car collection</text>
+</g></svg>

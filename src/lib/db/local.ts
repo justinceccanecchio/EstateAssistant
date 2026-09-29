@@ -2,12 +2,25 @@ import "server-only";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ActivityEntry, AnalysisRun, Comparable, ExportRecord, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { defaultItemFields, NotFoundError, PhotoLimitError, type NewItem, type Repository } from "./repository";
-import { DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME } from "../auth/context";
+import type { ActivityEntry, AnalysisJob, AnalysisRun, Comparable, ExportRecord, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
+import {
+  defaultItemFields,
+  defaultSaleFields,
+  defaultWorkspace,
+  NotFoundError,
+  PhotoLimitError,
+  type NewItem,
+  type NewRow,
+  type Repository,
+  type RowQuery,
+  type TableName,
+  type Tables,
+} from "./repository";
 
-interface LocalData {
-  version: 1 | 2;
+type TableData = { [K in TableName]: Tables[K][] };
+
+interface LocalData extends TableData {
+  version: 1 | 2 | 3 | 4;
   workspaces: Workspace[];
   sales: Sale[];
   items: Item[];
@@ -20,9 +33,36 @@ interface LocalData {
   exports: ExportRecord[];
 }
 
+const TABLES: TableName[] = [
+  "users",
+  "memberships",
+  "sessions",
+  "invites",
+  "login_tokens",
+  "usage_events",
+  "analysis_jobs",
+  "item_sales",
+  "bulk_lots",
+  "import_photos",
+  "rough_entries",
+  "demo_requests",
+];
+
 function emptyData(): LocalData {
   return {
-    version: 2,
+    version: 4,
+    users: [],
+    memberships: [],
+    sessions: [],
+    invites: [],
+    login_tokens: [],
+    usage_events: [],
+    analysis_jobs: [],
+    item_sales: [],
+    bulk_lots: [],
+    import_photos: [],
+    rough_entries: [],
+    demo_requests: [],
     workspaces: [],
     sales: [],
     items: [],
@@ -102,26 +142,96 @@ export class LocalRepository implements Repository {
     }
   }
 
-  /* Workspaces */
+  /* Workspaces (companies) */
   getWorkspace(id: string) {
+    return this.query((d) => d.workspaces.find((w) => w.id === id) ?? null);
+  }
+  listWorkspaces() {
+    return this.query((d) => [...d.workspaces].sort(byDesc("created_at")));
+  }
+  createWorkspace(input: Parameters<Repository["createWorkspace"]>[0]) {
     return this.mutate((d) => {
-      let ws = d.workspaces.find((w) => w.id === id);
-      if (!ws) {
-        ws = { id, name: id === DEFAULT_WORKSPACE_ID ? DEFAULT_WORKSPACE_NAME : "Workspace", settings: {}, created_at: now() };
-        d.workspaces.push(ws);
-      }
+      const ws = defaultWorkspace(input, input.id ?? randomUUID(), now());
+      d.workspaces.push(ws);
+      return ws;
+    });
+  }
+  updateWorkspace(id: string, patch: Partial<Workspace>) {
+    return this.mutate((d) => {
+      const ws = d.workspaces.find((w) => w.id === id);
+      if (!ws) throw new NotFoundError("Company not found");
+      Object.assign(ws, patch, { id: ws.id });
       return ws;
     });
   }
   updateWorkspaceSettings(id: string, settings: Workspace["settings"]) {
     return this.mutate((d) => {
-      let ws = d.workspaces.find((w) => w.id === id);
-      if (!ws) {
-        ws = { id, name: DEFAULT_WORKSPACE_NAME, settings: {}, created_at: now() };
-        d.workspaces.push(ws);
-      }
+      const ws = d.workspaces.find((w) => w.id === id);
+      if (!ws) throw new NotFoundError("Company not found");
       ws.settings = { ...ws.settings, ...settings };
       return ws;
+    });
+  }
+
+  /* Generic rows */
+  insertRow<K extends TableName>(table: K, row: NewRow<Tables[K]>) {
+    return this.mutate((d) => {
+      const t = now();
+      const rec = { created_at: t, ...(table === "analysis_jobs" ? { updated_at: t } : {}), ...row, id: row.id ?? randomUUID() } as unknown as Tables[K];
+      (d[table] as Tables[K][]).push(rec);
+      return rec;
+    });
+  }
+  insertRows<K extends TableName>(table: K, rows: NewRow<Tables[K]>[]) {
+    if (!rows.length) return Promise.resolve([] as Tables[K][]);
+    return this.mutate((d) => {
+      const t = now();
+      const recs = rows.map((row) => ({ created_at: t, ...(table === "analysis_jobs" ? { updated_at: t } : {}), ...row, id: row.id ?? randomUUID() }) as unknown as Tables[K]);
+      (d[table] as Tables[K][]).push(...recs);
+      return recs;
+    });
+  }
+  updateRow<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>) {
+    return this.mutate((d) => {
+      const rec = (d[table] as Tables[K][]).find((r) => (r as { id: string }).id === id);
+      if (!rec) throw new NotFoundError(`${table} row not found`);
+      Object.assign(rec as object, patch, { id }, table === "analysis_jobs" ? { updated_at: now() } : {});
+      return rec;
+    });
+  }
+  getRow<K extends TableName>(table: K, id: string) {
+    return this.query((d) => (d[table] as Tables[K][]).find((r) => (r as { id: string }).id === id) ?? null);
+  }
+  selectRows<K extends TableName>(table: K, q: RowQuery<Tables[K]> = {}) {
+    return this.query((d) => applyQuery(d[table] as Tables[K][], q));
+  }
+  countRows<K extends TableName>(table: K, q: RowQuery<Tables[K]> = {}) {
+    return this.query((d) => applyQuery(d[table] as Tables[K][], { ...q, limit: undefined }).length);
+  }
+  deleteRows<K extends TableName>(table: K, match: Partial<Tables[K]>) {
+    return this.mutate((d) => {
+      (d[table] as Tables[K][]) = (d[table] as Tables[K][]).filter((r) => !matches(r, match));
+    });
+  }
+
+  claimNextJob(nowIso: string, leaseUntil: string, limits: Record<string, number>, defaultLimit: number) {
+    return this.mutate((d) => {
+      const paused = new Set(d.sales.filter((s) => s.analysis_paused).map((s) => s.id));
+      const running = new Map<string, number>();
+      for (const j of d.analysis_jobs) {
+        if (j.status === "running" && (j.locked_until ?? "") > nowIso) running.set(j.org_id, (running.get(j.org_id) ?? 0) + 1);
+      }
+      const candidates = d.analysis_jobs
+        .filter((j) => !paused.has(j.sale_id))
+        .filter((j) => (j.status === "queued" && j.run_after <= nowIso) || (j.status === "running" && (j.locked_until ?? "") <= nowIso))
+        .sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
+      for (const job of candidates) {
+        const limit = limits[job.org_id] ?? defaultLimit;
+        if ((running.get(job.org_id) ?? 0) >= limit) continue;
+        Object.assign(job, { status: "running", locked_until: leaseUntil, attempts: job.attempts + 1, updated_at: nowIso } satisfies Partial<AnalysisJob>);
+        return job;
+      }
+      return null;
     });
   }
 
@@ -142,6 +252,7 @@ export class LocalRepository implements Repository {
         next_item_number: 1,
         created_at: t,
         updated_at: t,
+        ...defaultSaleFields(),
         ...input,
       };
       d.sales.push(sale);
@@ -168,6 +279,11 @@ export class LocalRepository implements Repository {
       d.item_revisions = d.item_revisions.filter((r) => !itemIds.has(r.item_id));
       d.activity_log = d.activity_log.filter((a) => a.sale_id !== saleId);
       d.exports = d.exports.filter((e) => e.sale_id !== saleId);
+      d.analysis_jobs = d.analysis_jobs.filter((j) => j.sale_id !== saleId);
+      d.item_sales = d.item_sales.filter((x) => x.sale_id !== saleId);
+      d.bulk_lots = d.bulk_lots.filter((x) => x.sale_id !== saleId);
+      d.import_photos = d.import_photos.filter((x) => x.sale_id !== saleId);
+      d.rough_entries = d.rough_entries.filter((x) => x.sale_id !== saleId);
     });
   }
 
@@ -195,6 +311,38 @@ export class LocalRepository implements Repository {
       const item = defaultItemFields(input, number, randomUUID(), now());
       d.items.push(item);
       return { item, created: true };
+    });
+  }
+  createItems(saleId: string, workspaceId: string, inputs: Omit<NewItem, "sale_id" | "workspace_id">[]) {
+    return this.mutate((d) => {
+      const sale = d.sales.find((s) => s.id === saleId && s.workspace_id === workspaceId);
+      if (!sale) throw new NotFoundError("Sale not found");
+      const t = now();
+      const created = inputs.map((input) => {
+        const item = defaultItemFields({ ...input, sale_id: saleId, workspace_id: workspaceId }, sale.next_item_number, randomUUID(), t);
+        sale.next_item_number += 1;
+        return item;
+      });
+      sale.updated_at = t;
+      d.items.push(...created);
+      return created;
+    });
+  }
+  updateItems(itemIds: string[], patch: Partial<Item>) {
+    const ids = new Set(itemIds);
+    return this.mutate((d) => {
+      const t = now();
+      for (const item of d.items) if (ids.has(item.id)) Object.assign(item, patch, { id: item.id, updated_at: t });
+    });
+  }
+  updateItemsEach(patches: { id: string; patch: Partial<Item> }[]) {
+    const byId = new Map(patches.map((p) => [p.id, p.patch]));
+    return this.mutate((d) => {
+      const t = now();
+      for (const item of d.items) {
+        const patch = byId.get(item.id);
+        if (patch) Object.assign(item, patch, { id: item.id, updated_at: t });
+      }
     });
   }
   updateItem(itemId: string, patch: Partial<Item>) {
@@ -236,6 +384,8 @@ export class LocalRepository implements Repository {
   deleteItem(itemId: string) {
     return this.mutate((d) => {
       d.items = d.items.filter((i) => i.id !== itemId);
+      d.analysis_jobs = d.analysis_jobs.filter((j) => j.item_id !== itemId);
+      d.item_sales = d.item_sales.filter((x) => x.item_id !== itemId);
       d.item_photos = d.item_photos.filter((p) => p.item_id !== itemId);
       d.comparables = d.comparables.filter((c) => c.item_id !== itemId);
     });
@@ -276,6 +426,20 @@ export class LocalRepository implements Repository {
       return { photo: rec, created: true };
     });
   }
+  addPhotosBulk(photos: Parameters<Repository["addPhotosBulk"]>[0]) {
+    return this.mutate((d) => {
+      const t = now();
+      const recs: ItemPhoto[] = photos.map((p, i) => ({ ...p, client_upload_id: p.client_upload_id ?? null, id: p.id ?? randomUUID(), position: p.position ?? i, created_at: t }));
+      d.item_photos.push(...recs);
+      const firstByItem = new Map<string, ItemPhoto>();
+      for (const r of recs) if (!firstByItem.has(r.item_id) || r.position < firstByItem.get(r.item_id)!.position) firstByItem.set(r.item_id, r);
+      for (const item of d.items) {
+        const first = firstByItem.get(item.id);
+        if (first && !item.primary_photo_id) item.primary_photo_id = first.id;
+      }
+      return recs;
+    });
+  }
   setPhotoPositions(itemId: string, orderedIds: string[]) {
     return this.mutate((d) => {
       orderedIds.forEach((id, index) => {
@@ -293,6 +457,12 @@ export class LocalRepository implements Repository {
   /* Comparables */
   listComparables(itemId: string) {
     return this.query((d) => d.comparables.filter((c) => c.item_id === itemId).sort(byAsc("created_at")));
+  }
+  listWorkspaceComparables(workspaceId: string, filter: { sourceType?: Comparable["source_type"] }) {
+    return this.query((d) => {
+      const ids = new Set(d.items.filter((i) => i.workspace_id === workspaceId).map((i) => i.id));
+      return d.comparables.filter((c) => ids.has(c.item_id) && (!filter.sourceType || c.source_type === filter.sourceType));
+    });
   }
   listSaleComparables(saleId: string) {
     return this.query((d) => {
@@ -392,7 +562,31 @@ function byPosition(a: ItemPhoto, b: ItemPhoto) {
 
 /** Bring older data files up to the current shape without losing anything. */
 function upgrade(d: LocalData): LocalData {
-  if (d.version === 2) return d;
+  if (d.version === 4) return d;
+  if (d.version !== 2 && d.version !== 3) upgradeToV2(d);
+  // v4: companies, accounts, selling, queue and estimate fields. Existing data is kept.
+  for (const t of TABLES) (d as unknown as Record<string, unknown[]>)[t] ??= [];
+  for (const w of d.workspaces) Object.assign(w, { ...defaultWorkspace({ name: w.name }, w.id, w.created_at), ...w });
+  for (const s of d.sales) {
+    Object.assign(s, { ...defaultSaleFields(), ...s });
+    for (const k of Object.keys(s)) if (k.startsWith("public_")) delete (s as unknown as Record<string, unknown>)[k];
+  }
+  for (const i of d.items) {
+    const x = i as Item;
+    x.represents_count ??= 1;
+    x.assigned_to ??= null;
+    x.sell_status ??= "available";
+    x.quantity_sold ??= 0;
+    x.hold ??= null;
+    x.bulk_lot_id ??= null;
+    x.editing_by ??= null;
+    x.editing_at ??= null;
+  }
+  d.version = 4;
+  return d;
+}
+
+function upgradeToV2(d: LocalData): LocalData {
   for (const i of d.items) {
     const x = i as Partial<Item> & Item;
     x.ai_stage ??= null;
@@ -419,6 +613,30 @@ function upgrade(d: LocalData): LocalData {
   }
   d.version = 2;
   return d;
+}
+
+function matches<T>(row: T, match: Partial<T>) {
+  return Object.entries(match).every(([k, v]) => (row as Record<string, unknown>)[k] === v);
+}
+
+function applyQuery<T>(rows: T[], q: RowQuery<T>): T[] {
+  let out = rows.filter((r) => {
+    const rec = r as Record<string, unknown>;
+    if (q.match && !matches(r, q.match)) return false;
+    if (q.in && !q.in.values.includes(rec[q.in.field] as string | number)) return false;
+    if (q.gte && !((rec[q.gte.field] as string | number) >= q.gte.value)) return false;
+    if (q.lt && !((rec[q.lt.field] as string | number) < q.lt.value)) return false;
+    return true;
+  });
+  if (q.order) {
+    const { field, ascending = true } = q.order;
+    out = [...out].sort((a, b) => {
+      const x = (a as Record<string, unknown>)[field] as string | number;
+      const y = (b as Record<string, unknown>)[field] as string | number;
+      return (x < y ? -1 : x > y ? 1 : 0) * (ascending ? 1 : -1);
+    });
+  }
+  return q.limit ? out.slice(0, q.limit) : out;
 }
 
 function byDesc<K extends string>(key: K) {

@@ -1,4 +1,4 @@
-import { getRequestContext } from "@/lib/auth/context";
+import { getSessionContext } from "@/lib/auth/context";
 import { getRepo, getStorage } from "@/lib/db";
 import { isDemoPath, readDemoAsset } from "@/lib/services/photos";
 
@@ -9,7 +9,9 @@ export async function GET(req: Request, ctx: RouteContext<"/api/photos/[photoId]
   const photo = await repo.getPhoto(photoId);
   if (!photo) return new Response("Not found", { status: 404 });
   const item = await repo.getItem(photo.item_id);
-  const rc = await getRequestContext();
+  // Photos are private to the company that owns them.
+  const rc = await getSessionContext();
+  if (!rc) return new Response("Sign in required", { status: 401 });
   if (!item || item.workspace_id !== rc.workspaceId) return new Response("Not found", { status: 404 });
 
   if (isDemoPath(photo.storage_path)) {

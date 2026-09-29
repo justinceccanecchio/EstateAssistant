@@ -1,20 +1,15 @@
-import { getRequestContext } from "@/lib/auth/context";
-import { handle, readJson } from "@/lib/http";
+import { route, readJson } from "@/lib/http";
 import { UpdateComparableSchema } from "@/lib/schemas";
 import { deleteComparable, updateComparable } from "@/lib/services/items";
 
-export async function PATCH(req: Request, ctx: RouteContext<"/api/items/[itemId]/comparables/[compId]">) {
-  return handle(async () => {
-    const { itemId, compId } = await ctx.params;
-    const patch = UpdateComparableSchema.parse(await readJson(req));
-    return { comparable: await updateComparable(await getRequestContext(), itemId, compId, patch) };
-  });
-}
+type P = { itemId: string; compId: string };
 
-export async function DELETE(_req: Request, ctx: RouteContext<"/api/items/[itemId]/comparables/[compId]">) {
-  return handle(async () => {
-    const { itemId, compId } = await ctx.params;
-    await deleteComparable(await getRequestContext(), itemId, compId);
-    return { ok: true };
-  });
-}
+export const PATCH = route<P>({ perm: "price", write: true }, async ({ ctx, req, params }) => {
+  const patch = UpdateComparableSchema.parse(await readJson(req));
+  return { comparable: await updateComparable(ctx, params.itemId, params.compId, patch) };
+});
+
+export const DELETE = route<P>({ perm: "price", write: true }, async ({ ctx, params }) => {
+  await deleteComparable(ctx, params.itemId, params.compId);
+  return { ok: true };
+});

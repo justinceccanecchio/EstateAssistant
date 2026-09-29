@@ -22,17 +22,236 @@ export type Basis = "observed" | "inferred" | "unknown";
 export type FieldSource = "ai" | "ai_accepted" | "operator";
 
 export type PriceType = "asking" | "sold" | "unknown";
-export type ComparableSourceType = "manual" | "ebay" | "web_search" | "demo_fixture";
+/** company_history = a sold record from this company's own earlier sales. */
+export type ComparableSourceType = "manual" | "ebay" | "web_search" | "demo_fixture" | "company_history";
+
+export interface Fee {
+  label: string;
+  amount: number;
+}
+
+/**
+ * Sell-through and discount assumptions used for estimates. These are the
+ * company's own assumptions (editable), never presented as market facts.
+ */
+export interface EstimateAssumptions {
+  /** Share of items expected to sell, by category ("default" for all others). 0–1. */
+  sell_through: Record<string, number>;
+  /** Sale days: share of sold items sold on each day (sums to 1) and that day's discount (0–1). */
+  day_shares: number[];
+  day_discounts: number[];
+  /** How far sell-through may swing for the low/high range (e.g. 0.15 = ±15 points). */
+  sell_through_band: number;
+}
+
+export interface ReportSettings {
+  intro?: string;
+  methodology?: string;
+  highlight_item_ids?: string[];
+}
 
 export interface WorkspaceSettings {
   /** Number of upcoming AI analyses to fail on purpose (for demos/tests of failure handling). */
   simulate_ai_failures?: number;
+  /** Default commission the company charges, 0–100 (percent). */
+  commission_pct?: number;
+  default_fees?: Fee[];
+  assumptions?: EstimateAssumptions;
+  report_intro?: string;
+  report_methodology?: string;
+  /** Local demo company only: version of the seeded demo data (newer versions refresh the demo sales). */
+  demo_version?: number;
 }
 
+export type Role = "owner" | "admin" | "pricer" | "staff";
+export type PlanId = "trial" | "professional" | "business" | "enterprise";
+export type SubscriptionStatus = "trialing" | "active" | "past_due" | "canceled" | "incomplete";
+
+/** A company (organization). Kept as "workspace" in code for continuity. */
 export interface Workspace {
   id: string;
   name: string;
   settings: WorkspaceSettings;
+  created_at: string;
+  plan: PlanId;
+  subscription_status: SubscriptionStatus;
+  trial_ends_at: string | null;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  /** Allow analysis beyond the monthly allowance (billed as overage). */
+  overage_allowed: boolean;
+  is_demo: boolean;
+  logo_path: string | null;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  /** scrypt hash; null for accounts that have only used magic links. */
+  password_hash: string | null;
+  /** Platform operator (internal admin view). */
+  is_platform_admin: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface Membership {
+  id: string;
+  org_id: string;
+  user_id: string;
+  role: Role;
+  created_at: string;
+}
+
+export interface Session {
+  id: string;
+  token_hash: string;
+  user_id: string;
+  org_id: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface Invite {
+  id: string;
+  org_id: string;
+  email: string;
+  role: Role;
+  token_hash: string;
+  invited_by: string;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+}
+
+export interface LoginToken {
+  id: string;
+  user_id: string;
+  token_hash: string;
+  expires_at: string;
+  used_at: string | null;
+  created_at: string;
+}
+
+export interface UsageEvent {
+  id: string;
+  org_id: string;
+  kind: "item_analysis" | "pricing";
+  sale_id: string | null;
+  item_id: string | null;
+  /** Counted against the monthly allowance (item analyses only). */
+  billable: boolean;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  created_at: string;
+}
+
+export interface AnalysisJob {
+  id: string;
+  org_id: string;
+  sale_id: string;
+  item_id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "canceled";
+  run_id: string | null;
+  attempts: number;
+  max_attempts: number;
+  run_after: string;
+  locked_until: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One sale-day transaction for an item (a lot can sell in parts). */
+export interface ItemSale {
+  id: string;
+  org_id: string;
+  sale_id: string;
+  item_id: string;
+  quantity: number;
+  /** Tag price for the quantity sold, before discount. */
+  list_price: number;
+  /** What the buyer actually paid for this quantity. */
+  sold_price: number;
+  discount_pct: number;
+  payment_method: "cash" | "card" | "other";
+  sale_day: number;
+  sold_by: string | null;
+  sold_at: string;
+  voided_at: string | null;
+  created_at: string;
+}
+
+export interface BulkLot {
+  id: string;
+  org_id: string;
+  sale_id: string;
+  name: string;
+  item_ids: string[];
+  disposition: "bulk_sale" | "buyout" | "donation" | "consignment";
+  buyer: string | null;
+  amount: number | null;
+  status: "open" | "closed";
+  notes: string | null;
+  created_at: string;
+  closed_at: string | null;
+}
+
+/** A photo uploaded in a bulk import, before it's grouped into an item. */
+export interface ImportPhoto {
+  id: string;
+  org_id: string;
+  sale_id: string;
+  batch_id: string;
+  storage_path: string;
+  thumb_path: string;
+  width: number | null;
+  height: number | null;
+  taken_at: string | null;
+  client_modified_at: string | null;
+  original_filename: string | null;
+  client_upload_id: string | null;
+  sort_key: number;
+  item_id: string | null;
+  created_at: string;
+}
+
+/** Walkthrough estimate entry: "about N items like this in this room". */
+export interface RoughEntry {
+  id: string;
+  org_id: string;
+  sale_id: string;
+  room: string | null;
+  category: string | null;
+  description: string;
+  count: number;
+  low_each: number;
+  high_each: number;
+  created_at: string;
+}
+
+export interface DemoRequest {
+  id: string;
+  name: string;
+  email: string;
+  company: string;
+  phone: string | null;
+  sales_per_year: string | null;
+  message: string | null;
+  created_at: string;
+}
+
+export type SellStatus = "available" | "held" | "sold" | "partially_sold" | "bulk_lot" | "bought_out" | "donated" | "consigned";
+
+export interface ItemHold {
+  name: string;
+  phone: string | null;
+  expires_at: string;
+  created_by: string | null;
   created_at: string;
 }
 
@@ -50,6 +269,18 @@ export interface Sale {
   status: "active" | "completed" | "archived";
   is_demo: boolean;
   next_item_number: number;
+  /** "walkthrough" = rough pre-contract estimate; "full" = item-by-item sale. */
+  mode: "full" | "walkthrough";
+  client_name: string | null;
+  /** Null = use the company default. */
+  commission_pct: number | null;
+  fees: Fee[];
+  /** Per-sale overrides of the company's estimate assumptions. */
+  assumptions: Partial<EstimateAssumptions> | null;
+  analysis_paused: boolean;
+  /** room → user id responsible for it */
+  room_assignments: Record<string, string>;
+  report_settings: ReportSettings | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,6 +368,17 @@ export interface Item {
 
   primary_photo_id: string | null;
   is_demo: boolean;
+
+  /** Walkthrough: how many similar items this sample represents. */
+  represents_count: number;
+  assigned_to: string | null;
+  sell_status: SellStatus;
+  quantity_sold: number;
+  hold: ItemHold | null;
+  bulk_lot_id: string | null;
+  /** Soft edit presence: who has this item open, and when they last checked in. */
+  editing_by: string | null;
+  editing_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -290,7 +532,7 @@ export interface ActivityEntry {
 export interface ExportRecord {
   id: string;
   sale_id: string;
-  type: "csv" | "report_pdf" | "report_print" | "tags" | "evidence_report";
+  type: "csv" | "report_pdf" | "report_print" | "tags" | "evidence_report" | "estimate_report" | "settlement_print" | "settlement_pdf" | "settlement_csv" | "unsold_csv";
   /** For print exports: this records that printing was requested, not that it completed. */
   item_count: number;
   created_at: string;

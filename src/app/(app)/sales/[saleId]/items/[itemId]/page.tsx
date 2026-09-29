@@ -1,5 +1,6 @@
 import { ItemHistory } from "@/components/items/item-history";
 import { ItemWorkspace } from "@/components/items/item-workspace";
+import { PresenceNotice } from "@/components/presence/presence-notice";
 import { configuredProviders } from "@/lib/comps";
 import { activeAiProvider, env } from "@/lib/env";
 import { itemNumber } from "@/lib/format";
@@ -23,6 +24,8 @@ export default async function ItemPage({ params, searchParams }: PageProps<"/sal
   const sp = await searchParams;
   const data = await getItemPage(saleId, itemId);
   return (
+    <>
+    <PresenceNotice itemId={data.item.id} />
     <ItemWorkspace
       key={data.item.id}
       sale={{ id: data.sale.id, name: data.sale.name, is_demo: data.sale.is_demo }}
@@ -38,5 +41,6 @@ export default async function ItemPage({ params, searchParams }: PageProps<"/sal
       fromReview={sp.from === "review"}
       history={<ItemHistory activity={data.activity} runs={data.analysisRuns} />}
     />
+    </>
   );
 }

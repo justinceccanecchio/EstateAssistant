@@ -16,18 +16,20 @@ delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 type Svc = typeof import("@/lib/services/items");
 let svc: Svc;
+let queue: typeof import("@/lib/services/queue");
 let photos: typeof import("@/lib/services/photos");
 let repo: import("@/lib/db/repository").Repository;
-const ctx = { workspaceId: "00000000-0000-4000-8000-000000000001", userId: null };
+const ctx = { workspaceId: "00000000-0000-4000-8000-000000000001", userId: "test-user", role: "owner" as const };
 let saleId: string;
 const fixture = (name: string) => readFileSync(path.join(__dirname, "..", "fixtures", name));
 
 beforeAll(async () => {
   svc = await import("@/lib/services/items");
+  queue = await import("@/lib/services/queue");
   photos = await import("@/lib/services/photos");
   const db = await import("@/lib/db");
   repo = await db.getRepo();
-  await repo.getWorkspace(ctx.workspaceId);
+  if (!(await repo.getWorkspace(ctx.workspaceId))) await repo.createWorkspace({ id: ctx.workspaceId, name: "Test Co", plan: "business", subscription_status: "active", is_demo: true });
   const sale = await repo.createSale({ workspace_id: ctx.workspaceId, name: "Test Estate Sale", address: null, city: null, state: null, zip: null, start_date: null, end_date: null, notes: null });
   saleId = sale.id;
 });
@@ -43,8 +45,8 @@ async function itemWithPhotos(requestId: string, label = "brass lamp") {
 }
 
 async function analyze(itemId: string) {
-  const { runId } = await svc.queueAnalysis(ctx, itemId);
-  await svc.runAnalysis(itemId, runId);
+  const { jobId } = await svc.queueAnalysis(ctx, itemId);
+  await queue.runJobNow(jobId!);
   return (await repo.getItem(itemId))!;
 }
 
@@ -104,7 +106,7 @@ describe("analysis failure and retry", () => {
     const second = await svc.queueAnalysis(ctx, item.id);
     expect(second.alreadyRunning).toBe(true);
     expect(second.runId).toBe(first.runId);
-    await svc.runAnalysis(item.id, first.runId);
+    await queue.runJobNow(first.jobId!);
     await svc.runAnalysis(item.id, "stale-run-id"); // superseded run is ignored
     expect((await repo.listAnalysisRuns(item.id)).length).toBe(1);
   });
@@ -180,6 +182,6 @@ describe("pricing and approval", () => {
 
   it("scopes items to the workspace", async () => {
     const item = await itemWithPhotos("req-scope");
-    await expect(svc.loadItem({ workspaceId: "someone-else", userId: null }, item.id)).rejects.toThrow(/not found/i);
+    await expect(svc.loadItem({ workspaceId: "someone-else", userId: "x", role: "owner" as const }, item.id)).rejects.toThrow(/not found/i);
   });
 });

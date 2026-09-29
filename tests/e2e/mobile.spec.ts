@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { createSale, fixtures, photoTiles, trackConsoleErrors } from "./helpers";
+import { createSale, fixtures, photoTiles, signInDemo, trackConsoleErrors } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await signInDemo(page);
+});
 
 test("scenario 3: phone user saves a draft, uses batch review with skip/back and full edit, then approves the next item", async ({ page }) => {
   const errors = trackConsoleErrors(page);
@@ -81,7 +85,7 @@ test("no content is clipped or pushed off-screen on a 320px phone", async ({ pag
   await page.getByRole("link", { name: /Maple Street Estate Sale/ }).click();
   const sale = new URL(page.url()).pathname;
   const itemHref = await page.getByRole("list", { name: "Items" }).getByRole("link").first().getAttribute("href");
-  for (const path of ["/", "/dashboard", "/sales/new", sale, `${sale}/items/new`, itemHref!, `${sale}/review`, `${sale}/tags`, `${sale}/export`, "/settings"]) {
+  for (const path of ["/", "/dashboard", "/sales/new", sale, `${sale}/items/new`, itemHref!, `${sale}/review`, `${sale}/tags`, `${sale}/export`, `${sale}/estimate`, `${sale}/sell`, `${sale}/settlement`, `${sale}/import`, "/team", "/billing", "/settings", "/demo", "/pricing"]) {
     await page.goto(path, { waitUntil: "networkidle" });
     const offscreen = await page.evaluate(() => {
       const W = document.documentElement.clientWidth;

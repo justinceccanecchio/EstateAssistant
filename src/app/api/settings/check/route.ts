@@ -1,11 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { getRequestContext } from "@/lib/auth/context";
 import { getRepo } from "@/lib/db";
 import { ebayProvider } from "@/lib/comps/providers/ebay";
 import { env } from "@/lib/env";
-import { handle, readJson } from "@/lib/http";
-import { DEFAULT_WORKSPACE_ID } from "@/lib/auth/context";
+import { route, readJson } from "@/lib/http";
 
 const Body = z.object({ target: z.enum(["anthropic", "supabase", "ebay"]) });
 
@@ -13,9 +11,7 @@ const Body = z.object({ target: z.enum(["anthropic", "supabase", "ebay"]) });
  * Lightweight live checks. The Anthropic check retrieves model metadata
  * (no tokens used); the eBay check runs one small search.
  */
-export async function POST(req: Request) {
-  return handle(async () => {
-    await getRequestContext();
+export const POST = route({ perm: "company_settings" }, async ({ ctx, req }) => {
     const { target } = Body.parse(await readJson(req));
     try {
       if (target === "anthropic") {
@@ -27,7 +23,7 @@ export async function POST(req: Request) {
       if (target === "supabase") {
         const repo = await getRepo();
         if (repo.mode !== "supabase") return { ok: false, message: "Supabase is not configured (demo mode)." };
-        await repo.getWorkspace(DEFAULT_WORKSPACE_ID);
+        await repo.getWorkspace(ctx.workspaceId);
         return { ok: true, message: "Connected. Tables are reachable." };
       }
       const results = await ebayProvider.search({ terms: ["table lamp"], item: {} as never, limit: 1 });
@@ -37,5 +33,4 @@ export async function POST(req: Request) {
       if (err instanceof Anthropic.NotFoundError) return { ok: false, message: `Model "${env.anthropicModel}" was not found for this key.` };
       return { ok: false, message: err instanceof Error ? err.message : "Check failed." };
     }
-  });
-}
+});

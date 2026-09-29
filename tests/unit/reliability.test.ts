@@ -23,18 +23,20 @@ delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 let svc: typeof import("@/lib/services/items");
+let queue: typeof import("@/lib/services/queue");
 let photos: typeof import("@/lib/services/photos");
 let repo: import("@/lib/db/repository").Repository;
-const ctx = { workspaceId: "00000000-0000-4000-8000-000000000001", userId: null };
+const ctx = { workspaceId: "00000000-0000-4000-8000-000000000001", userId: "test-user", role: "owner" as const };
 let saleId: string;
 const fixture = (name: string) => readFileSync(path.join(__dirname, "..", "fixtures", name));
 let seq = 0;
 
 beforeAll(async () => {
   svc = await import("@/lib/services/items");
+  queue = await import("@/lib/services/queue");
   photos = await import("@/lib/services/photos");
   repo = await (await import("@/lib/db")).getRepo();
-  await repo.getWorkspace(ctx.workspaceId);
+  if (!(await repo.getWorkspace(ctx.workspaceId))) await repo.createWorkspace({ id: ctx.workspaceId, name: "Test Co", plan: "business", subscription_status: "active", is_demo: true });
   saleId = (await repo.createSale({ workspace_id: ctx.workspaceId, name: "Reliability Sale", address: "1 Elm", city: "Town", state: null, zip: null, start_date: "2026-10-01", end_date: "2026-10-03", notes: "keep me" })).id;
 });
 afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
@@ -42,8 +44,8 @@ afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 async function analyzedItem(label = "brass lamp") {
   const { item } = await svc.createItem(ctx, saleId, { client_request_id: `rel-${++seq}`, quick_label: label });
   for (const f of ["lamp-full.jpg", "lamp-label.jpg"]) await photos.savePhoto(item, { buffer: fixture(f), type: "image/jpeg", name: f });
-  const { runId } = await svc.queueAnalysis(ctx, item.id);
-  await svc.runAnalysis(item.id, runId);
+  const { jobId } = await svc.queueAnalysis(ctx, item.id);
+  await queue.runJobNow(jobId!);
   return (await repo.getItem(item.id))!;
 }
 const sold = (itemId: string, price = 60) =>
@@ -157,12 +159,13 @@ describe("analysis runs", () => {
     const { item } = await svc.createItem(ctx, saleId, { client_request_id: `rel-${++seq}`, quick_label: "clock [slow]" });
     await photos.savePhoto(item, { buffer: fixture("lamp-full.jpg"), type: "image/jpeg", name: "a.jpg" });
     const first = await svc.queueAnalysis(ctx, item.id);
-    const slowRun = svc.runAnalysis(item.id, first.runId); // takes ~3 s
+    const slowRun = queue.runJobNow(first.jobId!); // takes ~3 s
+    await new Promise((r) => setTimeout(r, 100)); // let the worker start
     expect(analysisTiming((await repo.getItem(item.id))!, Date.now() + 2500, 2000)).toBe("stalled");
     await new Promise((r) => setTimeout(r, 2100)); // exceeds ANALYSIS_STALE_MS
     const retry = await svc.queueAnalysis(ctx, item.id);
     expect(retry.alreadyRunning).toBe(false);
-    await svc.runAnalysis(item.id, retry.runId);
+    await queue.runJobNow(retry.jobId!);
     await slowRun; // finishes later but is superseded
     const final = (await repo.getItem(item.id))!;
     expect(final.current_analysis_run_id).toBe(retry.runId);
@@ -178,8 +181,8 @@ describe("analysis runs", () => {
     const list = await repo.listPhotos(item.id);
     await expect(svc.setAnalysisPhotos(ctx, item.id, Array(9).fill(list[0].id).map((id, i) => (i ? `${id}-${i}` : id)))).resolves.toBeTruthy();
     await svc.setAnalysisPhotos(ctx, item.id, [list[2].id, list[0].id]);
-    const { runId } = await svc.queueAnalysis(ctx, item.id);
-    await svc.runAnalysis(item.id, runId);
+    const { jobId } = await svc.queueAnalysis(ctx, item.id);
+    await queue.runJobNow(jobId!);
     const done = (await repo.getItem(item.id))!;
     expect(done.analyzed_photo_ids).toEqual([list[0].id, list[2].id]); // photo order preserved
     const [run] = await repo.listAnalysisRuns(item.id);

@@ -1,18 +1,66 @@
-import { AppFooter, AppHeader } from "@/components/layout/app-header";
+import Link from "next/link";
+import { AppFooter, AppHeader, type NavLink } from "@/components/layout/app-header";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
+import { getCompany, requirePageContext } from "@/lib/auth/context";
+import { can, ROLE_LABELS } from "@/lib/auth/permissions";
+import { accessState } from "@/lib/billing/entitlements";
 import { activeAiProvider, isSupabaseConfigured } from "@/lib/env";
+import { companiesFor } from "@/lib/services/accounts";
 
 // Operator pages always reflect live data and current configuration.
 export const dynamic = "force-dynamic";
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const localOnly = !isSupabaseConfigured();
-  const noVision = activeAiProvider() === "mock";
-  const notices = [localOnly ? "Demo mode: data is saved on this computer only" : null, noVision ? "photo recognition is off (photos are saved but not read)" : null].filter(Boolean);
-  const short = noVision ? "Demo: photos aren't read automatically" : localOnly ? "Demo: data saved on this computer only" : null;
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const ctx = await requirePageContext();
+  const [company, companies] = await Promise.all([getCompany(ctx.workspaceId), companiesFor(ctx.userId!)]);
+  const access = accessState(company);
+
+  const nav: NavLink[] = [{ href: "/dashboard", label: "Sales" }];
+  if (can(ctx.role, "members")) nav.push({ href: "/team", label: "Team" });
+  if (can(ctx.role, "billing")) nav.push({ href: "/billing", label: "Billing" });
+  if (can(ctx.role, "company_settings")) nav.push({ href: "/settings", label: "Settings" });
+  if (ctx.isPlatformAdmin) nav.push({ href: "/admin", label: "Admin" });
+
+  const demoBits = [!isSupabaseConfigured() ? "Demo mode: data is saved on this computer only" : null, activeAiProvider() === "mock" ? "photo recognition is off" : null].filter(Boolean);
+  let notice: React.ReactNode = null;
+  let tone: "amber" | "red" = "amber";
+  if (!access.writable) {
+    tone = "red";
+    notice = (
+      <>
+        {access.message}{" "}
+        {can(ctx.role, "billing") ? (
+          <Link href="/billing" className="font-medium underline underline-offset-2">
+            Go to Billing
+          </Link>
+        ) : (
+          "Ask your company's owner to update billing."
+        )}
+      </>
+    );
+  } else if (access.message) {
+    notice = (
+      <>
+        {access.message}{" "}
+        {can(ctx.role, "billing") ? (
+          <Link href="/billing" className="font-medium underline underline-offset-2">
+            Choose a plan
+          </Link>
+        ) : null}
+      </>
+    );
+  } else if (demoBits.length) {
+    notice = `${demoBits.join(" · ")}.`;
+  }
+
   return (
     <NavigationGuardProvider>
-      <AppHeader demoNotice={notices.length ? `${notices.join(" · ")}.` : null} shortNotice={short} />
+      <AppHeader
+        notice={notice}
+        noticeTone={tone}
+        nav={nav}
+        account={{ name: ctx.name ?? "", email: ctx.email ?? "", roleLabel: ROLE_LABELS[ctx.role], company: { id: company.id, name: company.name }, companies }}
+      />
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 print:max-w-none print:p-0 sm:px-6 sm:py-8">{children}</main>
       <AppFooter />
     </NavigationGuardProvider>

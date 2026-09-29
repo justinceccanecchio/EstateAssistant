@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+<rect width="800" height="600" fill="#ece7df"/>
+<rect x="0" y="470" width="800" height="130" fill="#000" opacity="0.05"/>
+<rect x="150" y="150" width="500" height="300" rx="6" fill="#9f1239"/><rect x="180" y="180" width="440" height="240" fill="none" stroke="#fde68a" stroke-width="10"/>
+<path d="M400 220 L480 300 L400 380 L320 300 Z" fill="#1e3a8a"/><path d="M400 250 L450 300 L400 350 L350 300 Z" fill="#fde68a"/>
+<path d="M160 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M202 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M244 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M286 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M328 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M370 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M412 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M454 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M496 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M538 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M580 450 v20" stroke="#e7e5e4" stroke-width="4"/><path d="M622 450 v20" stroke="#e7e5e4" stroke-width="4"/>
+<g font-family="Helvetica, Arial, sans-serif">
+<rect x="24" y="24" rx="6" width="132" height="30" fill="#1c1917" opacity="0.78"/>
+<text x="90" y="44" fill="#fff" font-size="15" font-weight="700" text-anchor="middle" letter-spacing="1.5">DEMO IMAGE</text>
+<text x="400" y="568" fill="#57534e" font-size="20" text-anchor="middle">Wool area rug, 5x8</text>
+</g></svg>

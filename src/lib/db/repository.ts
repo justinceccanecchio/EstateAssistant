@@ -1,19 +1,60 @@
 import type {
   ActivityEntry,
+  AnalysisJob,
   AnalysisRun,
+  BulkLot,
   Comparable,
+  DemoRequest,
   ExportRecord,
+  ImportPhoto,
+  Invite,
   Item,
   ItemPhoto,
   ItemRevision,
+  ItemSale,
+  LoginToken,
+  Membership,
   PricingRun,
+  RoughEntry,
   Sale,
+  Session,
+  UsageEvent,
+  User,
   Workspace,
   WorkspaceSettings,
 } from "../types";
 
 export type NewSale = Pick<Sale, "workspace_id" | "name" | "address" | "city" | "state" | "zip" | "start_date" | "end_date" | "notes"> &
-  Partial<Pick<Sale, "is_demo" | "status">>;
+  Partial<Pick<Sale, "is_demo" | "status" | "mode" | "client_name" | "commission_pct" | "fees">>;
+
+export type NewWorkspace = Pick<Workspace, "name"> & Partial<Omit<Workspace, "id" | "created_at" | "name">> & { id?: string };
+
+/** Simple tables accessed through the generic row API. */
+export interface Tables {
+  users: User;
+  memberships: Membership;
+  sessions: Session;
+  invites: Invite;
+  login_tokens: LoginToken;
+  usage_events: UsageEvent;
+  analysis_jobs: AnalysisJob;
+  item_sales: ItemSale;
+  bulk_lots: BulkLot;
+  import_photos: ImportPhoto;
+  rough_entries: RoughEntry;
+  demo_requests: DemoRequest;
+}
+export type TableName = keyof Tables;
+export type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string };
+
+export interface RowQuery<T> {
+  match?: Partial<T>;
+  in?: { field: keyof T & string; values: (string | number)[] };
+  gte?: { field: keyof T & string; value: string | number };
+  lt?: { field: keyof T & string; value: string | number };
+  order?: { field: keyof T & string; ascending?: boolean };
+  limit?: number;
+}
 
 export interface NewItem {
   sale_id: string;
@@ -24,6 +65,9 @@ export interface NewItem {
   quantity?: number;
   location?: string | null;
   is_demo?: boolean;
+  represents_count?: number;
+  /** Extra fields set at creation (bulk import / CSV / seeding). */
+  fields?: ItemPatch;
 }
 
 export type ItemPatch = Partial<Omit<Item, "id" | "sale_id" | "workspace_id" | "item_number" | "created_at">>;
@@ -41,15 +85,35 @@ export class PhotoLimitError extends Error {}
  * Persistence boundary. Two implementations exist: Supabase (production)
  * and a local JSON file store (demo / no-configuration mode).
  *
- * Ownership: every sale and item carries workspace_id. When authentication is
- * added, the current user's workspace comes from lib/auth/context.ts and
- * row-level security enforces the same rule in Postgres.
+ * Ownership: every sale and item carries workspace_id (the company). The
+ * signed-in user's company comes from lib/auth/context.ts, and every service
+ * scopes reads and writes to it.
  */
 export interface Repository {
   readonly mode: "supabase" | "local";
 
-  getWorkspace(id: string): Promise<Workspace>;
+  getWorkspace(id: string): Promise<Workspace | null>;
+  listWorkspaces(): Promise<Workspace[]>;
+  createWorkspace(input: NewWorkspace): Promise<Workspace>;
+  updateWorkspace(id: string, patch: Partial<Workspace>): Promise<Workspace>;
+  /** Merge settings (shallow). */
   updateWorkspaceSettings(id: string, settings: WorkspaceSettings): Promise<Workspace>;
+
+  /* Generic row API for simple tables (users, sessions, jobs, sold records, …). */
+  insertRow<K extends TableName>(table: K, row: NewRow<Tables[K]>): Promise<Tables[K]>;
+  insertRows<K extends TableName>(table: K, rows: NewRow<Tables[K]>[]): Promise<Tables[K][]>;
+  updateRow<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>): Promise<Tables[K]>;
+  getRow<K extends TableName>(table: K, id: string): Promise<Tables[K] | null>;
+  selectRows<K extends TableName>(table: K, query?: RowQuery<Tables[K]>): Promise<Tables[K][]>;
+  countRows<K extends TableName>(table: K, query?: RowQuery<Tables[K]>): Promise<number>;
+  deleteRows<K extends TableName>(table: K, match: Partial<Tables[K]>): Promise<void>;
+
+  /**
+   * Atomically claim the next runnable analysis job: queued and due, or
+   * running with an expired lease (crashed worker). Skips paused sales and
+   * companies already at their concurrency limit.
+   */
+  claimNextJob(now: string, leaseUntil: string, limits: Record<string, number>, defaultLimit: number): Promise<AnalysisJob | null>;
 
   listSales(workspaceId: string): Promise<Sale[]>;
   getSale(workspaceId: string, saleId: string): Promise<Sale | null>;
@@ -62,7 +126,13 @@ export interface Repository {
   getItem(itemId: string): Promise<Item | null>;
   /** Atomically assigns the next item number. Idempotent on (sale_id, client_request_id). */
   createItem(input: NewItem): Promise<{ item: Item; created: boolean }>;
+  /** Create many items at once with consecutive item numbers (bulk import, seeding). */
+  createItems(saleId: string, workspaceId: string, inputs: Omit<NewItem, "sale_id" | "workspace_id">[]): Promise<Item[]>;
   updateItem(itemId: string, patch: ItemPatch): Promise<Item>;
+  /** Apply the same patch to many items (bulk actions). */
+  updateItems(itemIds: string[], patch: ItemPatch): Promise<void>;
+  /** Apply a different patch to each item in one write where possible (bulk approve, pricing rules). */
+  updateItemsEach(patches: { id: string; patch: ItemPatch }[]): Promise<void>;
   /**
    * Atomically start an analysis run: succeeds only if no other run is in
    * flight (or the in-flight run started before staleBefore) and the item is
@@ -81,12 +151,15 @@ export interface Repository {
    * PhotoLimitError when the item already has maxPhotos photos.
    */
   addPhoto(photo: NewPhoto, maxPhotos: number): Promise<{ photo: ItemPhoto; created: boolean }>;
+  /** Insert many photos at once (seeding, bulk import); sets each item's primary photo. No limit check. */
+  addPhotosBulk(photos: NewPhoto[]): Promise<ItemPhoto[]>;
   setPhotoPositions(itemId: string, orderedIds: string[]): Promise<void>;
   deletePhoto(photoId: string): Promise<void>;
 
   listComparables(itemId: string): Promise<Comparable[]>;
   listSaleComparables(saleId: string): Promise<Comparable[]>;
   addComparables(comps: NewComparable[]): Promise<Comparable[]>;
+  listWorkspaceComparables(workspaceId: string, filter: { sourceType?: Comparable["source_type"] }): Promise<Comparable[]>;
   updateComparable(compId: string, patch: Partial<Comparable>): Promise<Comparable>;
   deleteComparable(compId: string): Promise<void>;
 
@@ -165,9 +238,41 @@ export function defaultItemFields(input: NewItem, itemNumber: number, id: string
     edit_count: 0,
     primary_photo_id: null,
     is_demo: input.is_demo ?? false,
+    represents_count: input.represents_count ?? 1,
+    assigned_to: null,
+    sell_status: "available",
+    quantity_sold: 0,
+    hold: null,
+    bulk_lot_id: null,
+    editing_by: null,
+    editing_at: null,
+    ...(input.fields ?? {}),
     created_at: now,
     updated_at: now,
   };
 }
 
 export class NotFoundError extends Error {}
+
+export function defaultWorkspace(input: NewWorkspace, id: string, now: string): Workspace {
+  return {
+    id,
+    settings: {},
+    created_at: now,
+    plan: "trial",
+    subscription_status: "trialing",
+    trial_ends_at: null,
+    current_period_start: null,
+    current_period_end: null,
+    stripe_customer_id: null,
+    stripe_subscription_id: null,
+    overage_allowed: false,
+    is_demo: false,
+    logo_path: null,
+    ...input,
+  };
+}
+
+export function defaultSaleFields(): Pick<Sale, "mode" | "client_name" | "commission_pct" | "fees" | "assumptions" | "analysis_paused" | "room_assignments" | "report_settings"> {
+  return { mode: "full", client_name: null, commission_pct: null, fees: [], assumptions: null, analysis_paused: false, room_assignments: {}, report_settings: null };
+}

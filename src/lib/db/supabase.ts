@@ -1,8 +1,8 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityEntry, AnalysisRun, Comparable, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { NotFoundError, PhotoLimitError, type NewItem, type Repository } from "./repository";
-import { DEFAULT_WORKSPACE_NAME } from "../auth/context";
+import { NotFoundError, PhotoLimitError, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables } from "./repository";
+import type { AnalysisJob } from "../types";
 
 /**
  * Supabase-backed repository. Uses the service-role key and therefore must
@@ -39,21 +39,75 @@ export class SupabaseRepository implements Repository {
     if (error) throw new DatabaseError(`${what}: ${error.message}`);
   }
 
-  /* Workspaces */
-  async getWorkspace(id: string): Promise<Workspace> {
-    const found = await this.maybe<Workspace>(this.client.from("workspaces").select("*").eq("id", id).maybeSingle(), "workspace");
-    if (found) return found;
-    return this.one<Workspace>(
-      this.client.from("workspaces").upsert({ id, name: DEFAULT_WORKSPACE_NAME }).select().single(),
-      "create workspace",
-    );
+  /* Workspaces (companies) */
+  getWorkspace(id: string) {
+    if (!isUuid(id)) return Promise.resolve(null);
+    return this.maybe<Workspace>(this.client.from("workspaces").select("*").eq("id", id).maybeSingle(), "company");
+  }
+  listWorkspaces() {
+    return this.many<Workspace>(this.client.from("workspaces").select("*").order("created_at", { ascending: false }), "companies");
+  }
+  createWorkspace(input: Parameters<Repository["createWorkspace"]>[0]) {
+    return this.one<Workspace>(this.client.from("workspaces").insert(input).select().single(), "create company");
+  }
+  updateWorkspace(id: string, patch: Partial<Workspace>) {
+    const { id: _id, ...rest } = patch;
+    void _id;
+    return this.one<Workspace>(this.client.from("workspaces").update(rest).eq("id", id).select().single(), "update company");
   }
   async updateWorkspaceSettings(id: string, settings: Workspace["settings"]) {
     const ws = await this.getWorkspace(id);
-    return this.one<Workspace>(
-      this.client.from("workspaces").update({ settings: { ...ws.settings, ...settings } }).eq("id", id).select().single(),
-      "update workspace",
-    );
+    if (!ws) throw new NotFoundError("Company not found");
+    return this.updateWorkspace(id, { settings: { ...ws.settings, ...settings } });
+  }
+
+  /* Generic rows */
+  private applyQuery<K extends TableName>(table: K, q: RowQuery<Tables[K]>, count = false) {
+    let b = count ? this.client.from(table).select("*", { count: "exact", head: true }) : this.client.from(table).select("*");
+    if (q.match) for (const [k, v] of Object.entries(q.match)) b = v === null ? b.is(k, null) : b.eq(k, v as string);
+    if (q.in) b = b.in(q.in.field as string, q.in.values as never[]);
+    if (q.gte) b = b.gte(q.gte.field, q.gte.value);
+    if (q.lt) b = b.lt(q.lt.field, q.lt.value);
+    if (q.order) b = b.order(q.order.field, { ascending: q.order.ascending ?? true });
+    if (q.limit) b = b.limit(q.limit);
+    return b;
+  }
+  insertRow<K extends TableName>(table: K, row: NewRow<Tables[K]>) {
+    return this.one<Tables[K]>(this.client.from(table).insert(row).select().single(), `insert ${table}`);
+  }
+  async insertRows<K extends TableName>(table: K, rows: NewRow<Tables[K]>[]) {
+    if (!rows.length) return [];
+    return this.many<Tables[K]>(this.client.from(table).insert(rows).select(), `insert ${table}`);
+  }
+  updateRow<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>) {
+    const { id: _id, ...rest } = patch as Record<string, unknown>;
+    void _id;
+    const body = table === "analysis_jobs" ? { ...rest, updated_at: new Date().toISOString() } : rest;
+    return this.one<Tables[K]>(this.client.from(table).update(body).eq("id", id).select().single(), `update ${table}`);
+  }
+  getRow<K extends TableName>(table: K, id: string) {
+    if (!isUuid(id)) return Promise.resolve(null);
+    return this.maybe<Tables[K]>(this.client.from(table).select("*").eq("id", id).maybeSingle(), table);
+  }
+  selectRows<K extends TableName>(table: K, q: RowQuery<Tables[K]> = {}) {
+    return this.many<Tables[K]>(this.applyQuery(table, q), table);
+  }
+  async countRows<K extends TableName>(table: K, q: RowQuery<Tables[K]> = {}) {
+    const { count, error } = await this.applyQuery(table, { ...q, limit: undefined }, true);
+    if (error) throw new DatabaseError(`count ${table}: ${error.message}`);
+    return count ?? 0;
+  }
+  async deleteRows<K extends TableName>(table: K, match: Partial<Tables[K]>) {
+    let b = this.client.from(table).delete();
+    for (const [k, v] of Object.entries(match)) b = v === null ? b.is(k, null) : b.eq(k, v as string);
+    await this.exec(b, `delete ${table}`);
+  }
+  async claimNextJob(now: string, leaseUntil: string, limits: Record<string, number>, defaultLimit: number) {
+    // FOR UPDATE SKIP LOCKED inside claim_next_job() makes concurrent workers safe.
+    const { data, error } = await this.client.rpc("claim_next_job", { p_now: now, p_lease_until: leaseUntil, p_limits: limits, p_default_limit: defaultLimit });
+    if (error) throw new DatabaseError(`claim job: ${error.message}`);
+    const row = Array.isArray(data) ? data[0] : data;
+    return (row ?? null) as AnalysisJob | null;
   }
 
   /* Sales */
@@ -102,6 +156,40 @@ export class SupabaseRepository implements Repository {
       "create item",
     );
     return result;
+  }
+  async createItems(saleId: string, workspaceId: string, inputs: Omit<NewItem, "sale_id" | "workspace_id">[]) {
+    if (!inputs.length) return [];
+    // Reserve a block of item numbers atomically, then insert.
+    const { data: start, error } = await this.client.rpc("reserve_item_numbers", { p_sale_id: saleId, p_workspace_id: workspaceId, p_count: inputs.length });
+    if (error) throw new DatabaseError(`reserve item numbers: ${error.message}`);
+    const rows = inputs.map((input, i) => ({
+      sale_id: saleId,
+      workspace_id: workspaceId,
+      item_number: (start as number) + i,
+      client_request_id: input.client_request_id,
+      quick_label: input.quick_label ?? null,
+      operator_notes: input.operator_notes ?? null,
+      quantity: input.quantity ?? 1,
+      is_group: (input.quantity ?? 1) > 1,
+      location: input.location ?? null,
+      is_demo: input.is_demo ?? false,
+      represents_count: input.represents_count ?? 1,
+      ...(input.fields ?? {}),
+    }));
+    const out: Item[] = [];
+    for (let i = 0; i < rows.length; i += 500) out.push(...(await this.many<Item>(this.client.from("items").insert(rows.slice(i, i + 500)).select(), "create items")));
+    return out;
+  }
+  async updateItems(itemIds: string[], patch: Partial<Item>) {
+    const { id: _id, ...rest } = patch;
+    void _id;
+    for (let i = 0; i < itemIds.length; i += 300) await this.exec(this.client.from("items").update(rest).in("id", itemIds.slice(i, i + 300)), "update items");
+  }
+  async updateItemsEach(patches: { id: string; patch: Partial<Item> }[]) {
+    // Small parallel batches keep bulk actions quick without flooding the database.
+    for (let i = 0; i < patches.length; i += 25) {
+      await Promise.all(patches.slice(i, i + 25).map(({ id, patch }) => this.updateItem(id, patch)));
+    }
   }
   updateItem(itemId: string, patch: Partial<Item>) {
     const { id: _id, ...rest } = patch;
@@ -152,6 +240,16 @@ export class SupabaseRepository implements Repository {
     if (!isUuid(photoId)) return Promise.resolve(null);
     return this.maybe<ItemPhoto>(this.client.from("item_photos").select("*").eq("id", photoId).maybeSingle(), "photo");
   }
+  async addPhotosBulk(photos: Parameters<Repository["addPhotosBulk"]>[0]) {
+    const out: ItemPhoto[] = [];
+    for (let i = 0; i < photos.length; i += 500) {
+      out.push(...(await this.many<ItemPhoto>(this.client.from("item_photos").insert(photos.slice(i, i + 500).map((p, j) => ({ ...p, position: p.position ?? j }))).select(), "add photos")));
+    }
+    const first = new Map<string, ItemPhoto>();
+    for (const r of out) if (!first.has(r.item_id) || r.position < first.get(r.item_id)!.position) first.set(r.item_id, r);
+    for (const [itemId, photo] of first) await this.exec(this.client.from("items").update({ primary_photo_id: photo.id }).eq("id", itemId).is("primary_photo_id", null), "set primary photo");
+    return out;
+  }
   async addPhoto(photo: Parameters<Repository["addPhoto"]>[0], maxPhotos: number) {
     const existing = await this.listPhotos(photo.item_id);
     if (photo.client_upload_id) {
@@ -188,6 +286,12 @@ export class SupabaseRepository implements Repository {
   /* Comparables */
   listComparables(itemId: string) {
     return this.many<Comparable>(this.client.from("comparables").select("*").eq("item_id", itemId).order("created_at"), "comparables");
+  }
+  async listWorkspaceComparables(workspaceId: string, filter: { sourceType?: Comparable["source_type"] }) {
+    let q = this.client.from("comparables").select("*, items!inner(workspace_id)").eq("items.workspace_id", workspaceId);
+    if (filter.sourceType) q = q.eq("source_type", filter.sourceType);
+    const rows = await this.many<Comparable & { items?: unknown }>(q, "company comparables");
+    return rows.map(({ items: _i, ...c }) => (void _i, c as Comparable));
   }
   async listSaleComparables(saleId: string) {
     const items = await this.listItems(saleId);

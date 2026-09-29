@@ -25,6 +25,7 @@ export interface Draft {
   dimensions: string;
   condition_notes: string;
   operator_notes: string;
+  represents_count: string;
 }
 
 export function draftFromItem(i: Item): Draft {
@@ -43,11 +44,16 @@ export function draftFromItem(i: Item): Draft {
     dimensions: i.dimensions ?? "",
     condition_notes: i.condition_notes ?? "",
     operator_notes: i.operator_notes ?? "",
+    represents_count: String(i.represents_count ?? 1),
   };
 }
 
 /** Convert one edited field into an API patch. */
 export function fieldPatch<K extends keyof Draft>(k: K, v: Draft[K]): Record<string, unknown> {
+  if (k === "represents_count") {
+    const n = Math.floor(Number(v));
+    return n >= 1 ? { represents_count: n } : {};
+  }
   if (k === "quantity") {
     const q = Math.floor(Number(v));
     return q >= 1 ? { quantity: q, ...(q > 1 ? { is_group: true } : {}) } : {};
@@ -194,6 +200,9 @@ export function MoreDetails({ item, draft, set, locked, open, onToggle }: { item
             </label>
           </div>
         </div>
+        <Field label="Estimate as about how many things?" htmlFor="f-represents" hint="For walkthroughs: one entry like “kitchen contents” can stand for many pieces. The price is per piece; estimates multiply by this.">
+          <Input id="f-represents" type="number" min={1} inputMode="numeric" value={draft.represents_count} onChange={(e) => set("represents_count", e.target.value)} className="w-32!" />
+        </Field>
         <Field label="Condition notes" htmlFor="f-cnotes" badge={<SourceBadge source={src("condition_notes")} />}>
           <Textarea id="f-cnotes" value={draft.condition_notes} onChange={(e) => set("condition_notes", e.target.value)} rows={2} />
         </Field>

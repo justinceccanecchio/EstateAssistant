@@ -1,13 +1,9 @@
-import { getRequestContext } from "@/lib/auth/context";
-import { handle, readJson } from "@/lib/http";
+import { route, readJson } from "@/lib/http";
 import { ComparableInputSchema } from "@/lib/schemas";
 import { addManualComparable } from "@/lib/services/items";
 
-export async function POST(req: Request, ctx: RouteContext<"/api/items/[itemId]/comparables">) {
-  return handle(async () => {
-    const { itemId } = await ctx.params;
-    const input = ComparableInputSchema.parse(await readJson(req));
-    const comparable = await addManualComparable(await getRequestContext(), itemId, input);
-    return Response.json({ comparable }, { status: 201 });
-  });
-}
+export const POST = route<{ itemId: string }>({ perm: "price", write: true }, async ({ ctx, req, params }) => {
+  const input = ComparableInputSchema.parse(await readJson(req));
+  const comparable = await addManualComparable(ctx, params.itemId, input);
+  return Response.json({ comparable }, { status: 201 });
+});
