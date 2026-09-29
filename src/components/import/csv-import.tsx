@@ -101,7 +101,7 @@ export function CsvImport({ saleId }: { saleId: string }) {
           <p className="text-sm text-emerald-800" role="status">
             Imported {result.created.toLocaleString()} items.{" "}
             <Link href={`/sales/${saleId}`} className="font-medium underline">
-              Back to the sale
+              Back to the project
             </Link>
           </p>
         ) : null}

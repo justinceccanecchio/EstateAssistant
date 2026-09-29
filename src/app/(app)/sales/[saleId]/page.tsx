@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, BarChart3, CalendarDays, Camera, Download, ImagePlus, ListChecks, MapPin, Printer, Receipt, ShoppingBag } from "lucide-react";
 import { Inventory } from "@/components/sales/inventory";
 import { QueuePanel } from "@/components/sales/queue-panel";
+import { RetryFailed } from "@/components/sales/retry-failed";
 import { RoomAssignments } from "@/components/sales/room-assignments";
 import { requirePageContext } from "@/lib/auth/context";
 import { can } from "@/lib/auth/permissions";
@@ -31,7 +32,7 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
   const { saleId } = await params;
   const filters = parseFilters(await searchParams);
   const ctx = await requirePageContext();
-  const { sale, page, stats, outdated } = await getSaleInventory(saleId, filters);
+  const { sale, page, stats, outdated, errorItemIds } = await getSaleInventory(saleId, filters);
   const canManage = can(ctx.role, "manage_sales");
   const [members, progress] = await Promise.all([canManage ? listMembers(ctx.workspaceId) : Promise.resolve([]), saleQueueProgress(sale.id, sale.analysis_paused)]);
   const location = saleLocation(sale);
@@ -41,7 +42,7 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
     <div className="space-y-6 pb-24 sm:pb-0">
       <div>
         <Link href="/dashboard" className="mb-2 inline-flex min-h-10 items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
-          <ArrowLeft className="size-4" aria-hidden /> Sales
+          <ArrowLeft className="size-4" aria-hidden /> Projects
         </Link>
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div className="min-w-0">
@@ -64,42 +65,49 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
               <SaleDetailsEditor sale={sale} />
             </div>
           </div>
-          <div className="hidden flex-wrap gap-2 sm:flex">
-            <ButtonLink href={`${base}/items/new`} icon={<Camera className="size-5" aria-hidden />}>
-              Add item
-            </ButtonLink>
+          <div className="hidden flex-wrap items-center gap-2 sm:flex">
             {canManage ? (
-              <ButtonLink href={`${base}/import`} variant="secondary" icon={<ImagePlus className="size-5" aria-hidden />}>
-                Import photos
+              <ButtonLink href={`${base}/import`} icon={<ImagePlus className="size-5" aria-hidden />}>
+                Upload photos
               </ButtonLink>
             ) : null}
+            <ButtonLink href={`${base}/items/new`} variant="secondary" icon={<Camera className="size-5" aria-hidden />}>
+              Add item
+            </ButtonLink>
             {canManage ? (
               <ButtonLink href={`${base}/review`} variant="secondary" icon={<ListChecks className="size-5" aria-hidden />}>
                 Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
               </ButtonLink>
             ) : null}
-            {can(ctx.role, "estimates") ? (
-              <ButtonLink href={`${base}/estimate`} variant="secondary" icon={<BarChart3 className="size-5" aria-hidden />}>
-                Estimate
-              </ButtonLink>
-            ) : null}
-            <ButtonLink href={`${base}/sell`} variant="secondary" icon={<ShoppingBag className="size-5" aria-hidden />}>
-              Sell
-            </ButtonLink>
-            {canManage ? (
-              <ButtonLink href={`${base}/settlement`} variant="secondary" icon={<Receipt className="size-5" aria-hidden />}>
-                Settlement
-              </ButtonLink>
-            ) : null}
-            <ButtonLink href={`${base}/tags`} variant="secondary" icon={<Printer className="size-5" aria-hidden />}>
-              Tags
-            </ButtonLink>
             <ButtonLink href={`${base}/export`} variant="secondary" icon={<Download className="size-5" aria-hidden />}>
               Export
             </ButtonLink>
+            <details className="relative">
+              <summary className="flex h-11 cursor-pointer list-none items-center rounded-lg px-3 text-sm font-medium text-stone-700 hover:bg-stone-100 [&::-webkit-details-marker]:hidden">More</summary>
+              <div className="absolute right-0 z-30 mt-1 w-52 rounded-xl border border-stone-200 bg-white p-1 shadow-lg">
+                <Link href={`${base}/tags`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-50">
+                  <Printer className="size-4" aria-hidden /> Print tags
+                </Link>
+                {can(ctx.role, "estimates") ? (
+                  <Link href={`${base}/estimate`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-50">
+                    <BarChart3 className="size-4" aria-hidden /> Estimate
+                  </Link>
+                ) : null}
+                <Link href={`${base}/sell`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-50">
+                  <ShoppingBag className="size-4" aria-hidden /> Sale-day selling
+                </Link>
+                {canManage ? (
+                  <Link href={`${base}/settlement`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-stone-50">
+                    <Receipt className="size-4" aria-hidden /> Settlement
+                  </Link>
+                ) : null}
+              </div>
+            </details>
           </div>
         </div>
       </div>
+
+      {canManage && errorItemIds.length ? <RetryFailed saleId={sale.id} ids={errorItemIds} /> : null}
 
       {sale.mode === "walkthrough" ? (
         <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">
@@ -129,14 +137,15 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
 
       <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:hidden">
         <div className="flex gap-2">
-          <ButtonLink href={`${base}/items/new`} size="lg" className="flex-1" icon={<Camera className="size-5" aria-hidden />}>
+          {canManage ? (
+            <ButtonLink href={`${base}/import`} size="lg" className="flex-1" icon={<ImagePlus className="size-5" aria-hidden />}>
+              Upload photos
+            </ButtonLink>
+          ) : null}
+          <ButtonLink href={`${base}/items/new`} size="lg" variant={canManage ? "secondary" : "primary"} className={canManage ? undefined : "flex-1"}>
             Add item
           </ButtonLink>
-          {canManage ? (
-            <ButtonLink href={`${base}/review`} size="lg" variant="secondary">
-              Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
-            </ButtonLink>
-          ) : (
+          {canManage ? null : (
             <ButtonLink href={`${base}/sell`} size="lg" variant="secondary">
               Sell
             </ButtonLink>

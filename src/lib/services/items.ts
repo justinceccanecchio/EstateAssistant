@@ -1,7 +1,7 @@
 import "server-only";
 import { ServiceError } from "../errors";
 import { randomUUID } from "node:crypto";
-import { AiError, getAiProvider } from "../ai";
+import { AiError, aiConfigured, getAiProvider } from "../ai";
 import { analysisToFields, AI_EDITABLE_FIELDS, normalizeAnalysis } from "../ai/normalize";
 import { ANALYSIS_PROMPT_VERSION, PRICING_PROMPT_VERSION } from "../ai/prompts";
 import { approvalChecks, blockingChecks, missingAcknowledgements } from "../approval";
@@ -14,10 +14,11 @@ import { configuredProviders } from "../comps";
 import { manualComparable } from "../comps/providers/manual";
 import { getRepo, getStorage } from "../db";
 import type { ItemPatch } from "../db/repository";
-import { env } from "../env";
+import { AI_NOT_CONFIGURED_MESSAGE, env } from "../env";
 import { formatMoney, itemNumber, saleLocation, sanitizeUrl } from "../format";
 import { currentFingerprint, isPricingStale, pricingInputs } from "../pricing/fingerprint";
 import { applyPricingGuardrails, evidenceSnapshot, evidenceWarnings, insufficientResult, rulesRecommendation, summarizeComparables } from "../pricing/engine";
+import { tagFriendly } from "../pricing/round";
 import type { ComparableInput, UpdateItemInput } from "../schemas";
 import { canTransition, reviewStatusFor } from "../status";
 import type { ApprovalRecord, Comparable, FieldSource, Item, ItemPhoto, ItemStatus, PricingOutput, Sale } from "../types";
@@ -287,6 +288,7 @@ async function queueAnalysisUnlocked(
   const item = await loadItem(ctx, itemId);
   assertEditable(item);
   const repo = await getRepo();
+  if (!aiConfigured()) throw new ServiceError(AI_NOT_CONFIGURED_MESSAGE, 503, { code: "ai_not_configured" });
   const photos = await repo.listPhotos(item.id);
   if (!photos.length) throw new ServiceError("Add at least one photo before analysis.");
   if (!canTransition(item.status, "analyzing")) throw new ServiceError("This item can't be analyzed right now.", 409);
@@ -389,11 +391,14 @@ export async function runAnalysis(itemId: string, runId: string, opts: { canRetr
   if (!item) return "superseded";
 
   try {
-    const workspace = await repo.getWorkspace(item.workspace_id);
-    if (workspace && (workspace.settings.simulate_ai_failures ?? 0) > 0) {
+    // Testing tool: fail the next N analyses. Take one "failure" at a time so parallel runs can't both use the same one.
+    const simulate = await withOrgLock(`simulate:${item.workspace_id}`, async () => {
+      const workspace = await repo.getWorkspace(item.workspace_id);
+      if (!workspace || (workspace.settings.simulate_ai_failures ?? 0) <= 0) return false;
       await repo.updateWorkspaceSettings(workspace.id, { simulate_ai_failures: (workspace.settings.simulate_ai_failures ?? 1) - 1 });
-      throw new AiError("simulated");
-    }
+      return true;
+    });
+    if (simulate) throw new AiError("simulated");
 
     const photos = await repo.listPhotos(item.id);
     const selected = photosForAnalysis(item, photos);
@@ -675,8 +680,28 @@ export async function generatePricing(
   let usage: { input_tokens: number | null; output_tokens: number | null; estimated_cost_usd: number | null } | null = null;
   let aiFailure: string | null = null;
 
-  if (summary.usable.length === 0) {
+  const estimate = item.ai_draft?.value_estimate;
+  if (summary.usable.length === 0 && estimate && estimate.low != null && estimate.high != null && !item.specialist_review) {
+    // No comparable sales: offer the AI's own rough range, clearly labeled as an estimate, never as evidence.
+    const base = insufficientResult(item, comps, evidenceWarnings(item, summary));
+    pricing = {
+      ...base,
+      suggested_low: tagFriendly(estimate.low),
+      suggested_high: Math.max(tagFriendly(estimate.low), tagFriendly(estimate.high)),
+      suggested_tag_price: tagFriendly((estimate.low + estimate.high) / 2),
+      evidence_quality: "weak",
+      rationale: `AI estimate from the photos and general knowledge — not based on comparable sales.${estimate.reasoning ? ` ${estimate.reasoning}` : ""}`,
+      warnings: ["No comparable sales were found. Treat this as a starting point: check it, or add a comparable you trust.", ...base.warnings.filter((w) => !/No usable comparable/i.test(w))],
+    };
+    providerName = "ai_estimate";
+    model = null;
+  } else if (summary.usable.length === 0) {
     pricing = insufficientResult(item, comps, evidenceWarnings(item, summary));
+  } else if (!aiConfigured()) {
+    // Without AI, price straight from the operator's comparables with the transparent rules engine.
+    const { warnings: _w, ...rules } = rulesRecommendation(item, comps);
+    void _w;
+    pricing = applyPricingGuardrails(rules, item, comps);
   } else {
     const provider = getAiProvider();
     try {

@@ -67,7 +67,17 @@ export function normalizeAnalysis(raw: unknown): AnalysisOutput {
     missing_information: cleanList(a.missing_information),
     search_terms_for_comparables: cleanList(a.search_terms_for_comparables, 100).slice(0, 6),
     special_review_reason: a.special_review_recommended ? (clean(a.special_review_reason, 400) ?? "Value could vary widely.") : null,
+    value_estimate: cleanEstimate(a.value_estimate, a.special_review_recommended),
   };
+}
+
+/** Keep a usable, sane estimate range (positive, low ≤ high, both present) or drop it. */
+function cleanEstimate(v: AnalysisOutput["value_estimate"], specialist: boolean): AnalysisOutput["value_estimate"] {
+  if (!v || specialist) return null;
+  const low = v.low != null && Number.isFinite(v.low) ? Math.max(0, v.low) : null;
+  const high = v.high != null && Number.isFinite(v.high) ? Math.max(0, v.high) : null;
+  if (low == null || high == null || high <= 0 || high < low || high > 1_000_000) return null;
+  return { low: Math.round(low * 100) / 100, high: Math.round(high * 100) / 100, confidence: v.confidence, reasoning: clean(v.reasoning, 400) ?? "" };
 }
 
 /** Item fields an analysis may fill. Fields the operator has edited are left alone. */

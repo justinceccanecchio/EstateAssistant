@@ -8,10 +8,10 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(request: NextRequest) {
   if (request.cookies.has("ea_session")) return NextResponse.next();
   const url = new URL("/signin", request.url);
-  url.searchParams.set("next", request.nextUrl.pathname);
+  url.searchParams.set("next", request.nextUrl.pathname + request.nextUrl.search);
   return NextResponse.redirect(url);
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/sales/:path*", "/settings/:path*", "/team/:path*", "/billing/:path*", "/admin/:path*"],
+  matcher: ["/dashboard/:path*", "/projects/:path*", "/sales/:path*", "/settings/:path*", "/team/:path*", "/billing/:path*", "/admin/:path*"],
 };

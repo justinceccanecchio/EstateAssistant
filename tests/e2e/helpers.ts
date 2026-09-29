@@ -14,11 +14,15 @@ export function trackConsoleErrors(page: Page) {
 }
 
 export async function createSale(page: Page, name: string) {
-  await page.goto("/sales/new");
-  await page.getByLabel("Sale name").fill(name);
-  await page.getByRole("button", { name: "Create sale" }).click();
+  await page.goto("/projects/new");
+  await page.getByLabel("Project name").fill(name);
+  await page.getByRole("button", { name: "Create project" }).click();
+  // New projects open on the upload step; tests continue from the project page.
+  await expect(page).toHaveURL(/\/sales\/[^/]+\/import$/);
+  const id = page.url().split("/sales/")[1].split("/")[0];
+  await page.goto(`/sales/${id}`);
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  return page.url().split("/sales/")[1].split("?")[0];
+  return id;
 }
 
 export const photoTiles = (page: Page) => page.getByRole("list", { name: "Item photos" }).getByRole("img", { name: /^Photo \d/ });

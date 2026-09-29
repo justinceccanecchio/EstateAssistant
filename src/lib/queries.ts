@@ -88,6 +88,7 @@ export async function getSaleInventory(saleId: string, filters: InventoryFilters
     sale,
     stats: saleStats(items),
     outdated: rows.filter((r) => r.pricingStale && r.status !== "approved").length,
+    errorItemIds: items.filter((i) => i.status === "error").map((i) => i.id),
     page: {
       items: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
       number: page,

@@ -51,7 +51,7 @@ export function TeamManager({ me, members, invites, seats, descriptions, planNam
         </p>
       ) : null}
       <Card>
-        <CardHeader title="Invite a team member" description={`${seats.members + seats.pending} of ${seats.limit} seats used on ${planName} (including pending invites).`} />
+        <CardHeader title="Invite a team member" description={Number.isFinite(seats.limit) ? `${seats.members + seats.pending} of ${seats.limit} seats used on ${planName} (including pending invites).` : "Invite the people who photograph, price and run your projects."} />
         <form
           className="grid gap-3 p-4 sm:grid-cols-[1fr_12rem_auto] sm:items-end sm:p-5"
           onSubmit={async (e) => {
@@ -87,7 +87,7 @@ export function TeamManager({ me, members, invites, seats, descriptions, planNam
           <Button type="submit" loading={busy === "invite"} disabled={full}>
             Send invite
           </Button>
-          {full ? <p className="text-sm text-amber-800 sm:col-span-3">All seats are in use. Upgrade your plan or remove someone to invite more people.</p> : null}
+          {full ? <p className="text-sm text-amber-800 sm:col-span-3">All seats are in use. Remove someone to invite more people.</p> : null}
           {inviteLink ? (
             <p className="rounded-lg bg-violet-50 p-3 text-sm text-violet-900 sm:col-span-3" data-testid="invite-link">
               Local mode (no email provider): share this invite link — <a href={inviteLink} className="break-all font-medium underline">{inviteLink}</a>

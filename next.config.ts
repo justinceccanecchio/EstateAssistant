@@ -2,6 +2,16 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Pages retired in this release point somewhere useful instead of 404ing.
+  async redirects() {
+    return [
+      { source: "/demo", destination: "/how-it-works", permanent: false },
+      { source: "/pricing", destination: "/how-it-works", permanent: false },
+      { source: "/demo-company", destination: "/", permanent: false },
+      { source: "/projects", destination: "/dashboard", permanent: false },
+      { source: "/sales/new", destination: "/projects/new", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

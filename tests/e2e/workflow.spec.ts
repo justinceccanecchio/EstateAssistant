@@ -8,11 +8,7 @@ test.beforeEach(async ({ page }) => {
 test("scenario 1: new sale → 3 photos → draft → edit → comparables → price → approve → print one tag, CSV, report", async ({ page }) => {
   const errors = trackConsoleErrors(page);
 
-  await page.goto("/sales/new");
-  await page.getByLabel("Sale name").fill("Test Estate Sale");
-  await page.getByRole("button", { name: "Create sale" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Test Estate Sale" })).toBeVisible();
-  const saleId = page.url().split("/sales/")[1];
+  const saleId = await createSale(page, "Test Estate Sale");
   await expect(page.getByTestId("prep-summary")).toContainText("Add your first item");
 
   await page.getByRole("link", { name: "Add item" }).first().click();

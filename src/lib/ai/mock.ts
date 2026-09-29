@@ -72,6 +72,8 @@ export class MockProvider implements AiProvider {
       search_terms_for_comparables: label ? [label, `${label} used`] : [],
       special_review_recommended: risky,
       special_review_reason: risky ? "Art and jewelry values can vary widely; ordinary comparables may not be sufficient." : null,
+      // The offline analyzer can't see photos, so it never guesses a value.
+      value_estimate: null,
     };
     return { output, model: this.model, usage: null };
   }

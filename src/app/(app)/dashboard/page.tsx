@@ -8,7 +8,7 @@ import { formatDateRange, formatMoney, formatRelative, saleLocation } from "@/li
 import { getDashboard } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Sales" };
+export const metadata = { title: "Projects" };
 
 export default async function DashboardPage() {
   const { sales, sampleSales, totals, isDemoCompany } = await getDashboard();
@@ -17,45 +17,40 @@ export default async function DashboardPage() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Sales</h1>
-          <p className="mt-1 text-sm text-stone-600">{isDemoCompany ? "Sample sales in the demo company. None of this is real business activity." : "Your estate sales and what needs attention."}</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Projects</h1>
+          <p className="mt-1 text-sm text-stone-600">{isDemoCompany ? "Sample projects in the demo company. None of this is real business activity." : "Your projects and what still needs a look."}</p>
         </div>
-        <ButtonLink href="/sales/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
-          New Sale
+        <ButtonLink href="/projects/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
+          New project
         </ButtonLink>
       </div>
 
       <section aria-label={isDemoCompany ? "Sample totals" : "Summary"} className="space-y-2">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="dashboard-totals">
-          <Stat label={isDemoCompany ? "Sample sales" : "Sales"} value={<span data-testid="total-sales">{totals.sales}</span>} hint={totals.sales ? `${totals.activeSales} active` : undefined} />
-          <Stat label="Items" value={<span data-testid="total-items">{totals.items.toLocaleString()}</span>} hint={totals.needsReview ? `${totals.needsReview.toLocaleString()} to review` : undefined} />
-          <Stat label="Priced inventory" value={<span data-testid="total-priced">{formatMoney(totals.pricedInventory)}</span>} hint="Approved tag prices — not money collected" />
-          <Stat label="Sold revenue" value={<span data-testid="total-sold">{formatMoney(totals.soldRevenue)}</span>} hint={totals.soldTransactions ? `${totals.soldTransactions} recorded sale${totals.soldTransactions === 1 ? "" : "s"}` : "Recorded sale-day sales"} />
+          <Stat label={isDemoCompany ? "Sample projects" : "Projects"} value={<span data-testid="total-sales">{totals.sales}</span>} />
+          <Stat label="Items" value={<span data-testid="total-items">{totals.items.toLocaleString()}</span>} />
+          <Stat label="To review" value={<span data-testid="total-review">{totals.needsReview.toLocaleString()}</span>} hint={totals.analyzing ? `${totals.analyzing} analyzing` : undefined} />
+          <Stat label="Approved prices" value={<span data-testid="total-priced">{formatMoney(totals.pricedInventory)}</span>} hint={`${totals.approved} item${totals.approved === 1 ? "" : "s"} · not money collected`} />
         </div>
-        <p className="text-xs text-stone-500">Estimated proceeds for a sale are on its Estimate page. Only recorded sales count as sold revenue.</p>
+        <p className="text-xs text-stone-500">Approved prices are your tag prices, not sales. Suggested prices from the AI aren&apos;t included until you approve them.</p>
       </section>
 
       {sales.length === 0 ? (
         <EmptyState
           icon={<Store className="size-6" aria-hidden />}
-          title="No sales yet"
+          title="No projects yet"
           action={
-            <div className="flex flex-col items-center gap-3">
-              <ButtonLink href="/sales/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
-                Create your first sale
-              </ButtonLink>
-              <Link href="/demo-company" className="text-sm font-medium text-brand-700 hover:underline">
-                Or look around the demo company first
-              </Link>
-            </div>
+            <ButtonLink href="/projects/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
+              Start your first project
+            </ButtonLink>
           }
         >
-          Create a sale for the house you&apos;re working, then start photographing items.
+          Create a project for the house you&apos;re working on, upload your item photos, and get descriptions and suggested prices.
         </EmptyState>
       ) : (
         <section aria-labelledby="sales-heading">
           <h2 id="sales-heading" className="sr-only">
-            All sales
+            All projects
           </h2>
           <ul className="grid grid-cols-1 gap-3">
             {sales.map(({ sale, stats }) => (
@@ -103,7 +98,7 @@ export default async function DashboardPage() {
       {sampleSales.length ? (
         <section aria-labelledby="sample-heading" className="rounded-xl border border-dashed border-violet-300 bg-violet-50/40 p-4">
           <h2 id="sample-heading" className="text-sm font-semibold text-violet-900">
-            Sample sales — not counted in your totals
+            Sample projects — not counted in your totals
           </h2>
           <p className="mt-1 text-xs text-violet-900/80">Loaded as examples in an earlier version. They stay here for reference but never count as your business activity.</p>
           <ul className="mt-2 space-y-1 text-sm">

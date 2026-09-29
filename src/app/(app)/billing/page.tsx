@@ -7,7 +7,8 @@ import { ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { accessState, overagePolicy, planFor, seatUsage, usageFor } from "@/lib/billing/entitlements";
-import { isDemoMode, isStripeConfigured } from "@/lib/env";
+import { notFound } from "next/navigation";
+import { billingEnabled, isDemoMode, isStripeConfigured } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Billing" };
@@ -21,6 +22,8 @@ const STATUS: Record<string, { label: string; tone: "green" | "amber" | "red" | 
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const ctx = await requirePageContext("billing");
+  // Billing is suspended for this release: the page is not offered at all.
+  if (!billingEnabled()) notFound();
   const sp = await searchParams;
   const company = await getCompany(ctx.workspaceId);
   const [usage, seats] = await Promise.all([usageFor(company), seatUsage(company)]);

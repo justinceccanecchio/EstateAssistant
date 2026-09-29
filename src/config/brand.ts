@@ -5,9 +5,9 @@
 export const brand = {
   name: "EstateAssistant",
   shortName: "EstateAssistant",
-  tagline: "Price, estimate and sell whole estates.",
+  tagline: "Item descriptions and estate-sale prices from your photos",
   description:
-    "Software for estate sale companies: photograph thousands of items, get researched price suggestions, give clients a sale estimate, sell on sale day and settle up—with your team making every final call.",
+    "Upload your item photos. Get organized descriptions and suggested estate-sale prices.",
   disclaimer:
     "EstateAssistant provides pricing research and decision support. Final pricing decisions remain with the operator.",
   appraisalNote: "Pricing suggestions are decision-support tools, not professional appraisals.",

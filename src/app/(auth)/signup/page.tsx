@@ -1,21 +1,29 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthCard, SignUpForm } from "@/components/auth/forms";
-import { FREE_CTA, FREE_OFFER } from "@/config/plans";
 import { getSessionContext } from "@/lib/auth/context";
+import { safeNext } from "@/lib/schemas-auth";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: FREE_CTA };
+export const metadata = { title: "Create your account" };
 
-export default async function SignUpPage() {
-  if (await getSessionContext()) redirect("/dashboard");
+export default async function SignUpPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const next = safeNext((await searchParams).next, "/projects/new");
+  if (await getSessionContext()) redirect(next);
   return (
     <AuthCard
-      title={FREE_CTA}
-      subtitle={FREE_OFFER}
-      footer={<>Already have an account? <Link href="/signin" className="font-medium text-brand-700 hover:underline">Sign in</Link></>}
+      title="Create your account"
+      subtitle="Set up your business account, then start your first project. No payment details needed."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href={`/signin?next=${encodeURIComponent(next)}`} className="font-medium text-brand-700 hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
     >
-      <SignUpForm />
+      <SignUpForm next={next} />
     </AuthCard>
   );
 }

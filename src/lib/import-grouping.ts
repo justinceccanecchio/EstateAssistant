@@ -8,6 +8,50 @@ export interface ImportFile {
   name: string;
   /** ms since epoch (EXIF DateTimeOriginal, else the file's last-modified time). */
   time: number | null;
+  /** Folder the photo came from, relative to what was chosen (e.g. "House/Lamp"); null for loose photos. */
+  folder?: string | null;
+}
+
+/** Parent folder of a relative path like "House/Lamp/1.jpg" → "House/Lamp". */
+export function folderOf(relativePath: string | null | undefined): string | null {
+  if (!relativePath || !relativePath.includes("/")) return null;
+  return relativePath.slice(0, relativePath.lastIndexOf("/"));
+}
+
+/** Subfolders worth suggesting as items: 2+ distinct folders below the chosen one. */
+export function suggestedFolders(files: ImportFile[]): string[] {
+  const folders = [...new Set(files.map((f) => f.folder).filter(Boolean) as string[])];
+  if (folders.length < 2) return [];
+  return folders.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+/**
+ * Suggest one item per subfolder (split if a folder has more photos than an
+ * item can hold). Photos sitting directly in the top folder, or without a
+ * folder, fall back to grouping by time. Only a suggestion: everything stays
+ * editable before analysis.
+ */
+export function groupByFolder<T extends ImportFile>(files: T[], gapSeconds = 20, maxPerItem = 12): T[][] {
+  const folders = suggestedFolders(files);
+  if (!folders.length) return groupByTime(files, gapSeconds, maxPerItem);
+  // The shared top folder (e.g. "House" in "House/Lamp") is a container, not an item:
+  // photos directly inside it are grouped by time like loose photos.
+  const segs = folders.map((f) => f.split("/"));
+  const common: string[] = [];
+  for (let i = 0; segs.every((x) => i < x.length && x[i] === segs[0][i]); i++) common.push(segs[0][i]);
+  const rootDir = common.join("/");
+  const byFolder = new Map<string, T[]>();
+  const loose: T[] = [];
+  for (const f of files) {
+    if (!f.folder || f.folder === rootDir) loose.push(f);
+    else byFolder.set(f.folder, [...(byFolder.get(f.folder) ?? []), f]);
+  }
+  const groups: T[][] = [];
+  for (const folder of [...byFolder.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+    const sorted = sortForImport(byFolder.get(folder)!);
+    for (let i = 0; i < sorted.length; i += maxPerItem) groups.push(sorted.slice(i, i + maxPerItem));
+  }
+  return [...groups, ...groupByTime(loose, gapSeconds, maxPerItem)];
 }
 
 export function sortForImport<T extends ImportFile>(files: T[]): T[] {

@@ -2,12 +2,13 @@ import { z } from "zod";
 import { getCompany } from "@/lib/auth/context";
 import { getRepo } from "@/lib/db";
 import { ServiceError } from "@/lib/errors";
-import { overagePolicy, SEPARATE_PRICING_MESSAGE } from "@/lib/billing/entitlements";
+import { assertBillingEnabled, overagePolicy, SEPARATE_PRICING_MESSAGE } from "@/lib/billing/entitlements";
 import { route, readJson } from "@/lib/http";
 
 const Schema = z.object({ allowed: z.boolean() });
 
 export const POST = route({ perm: "billing", write: true }, async ({ ctx, req }) => {
+  assertBillingEnabled();
   const { allowed } = Schema.parse(await readJson(req));
   const company = await getCompany(ctx.workspaceId);
   // Turning extra items ON is only offered where it has a set price (Professional, up to 2,000 a month).

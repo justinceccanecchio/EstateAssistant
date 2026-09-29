@@ -34,7 +34,7 @@ export function PricingPanel({
   stale: boolean;
   staleChanges: string[];
   externalSources: string[];
-  aiProvider: "anthropic" | "mock";
+  aiProvider: "anthropic" | "mock" | "none";
   onItem: (i: Item) => void;
   onComparables: (c: Comparable[]) => void;
   /** Save pending edits before pricing so the suggestion uses them. */

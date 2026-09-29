@@ -1,6 +1,7 @@
 import "server-only";
 import { FREE_ITEMS, FREE_LIMIT_MESSAGE, OVERAGE, PLANS, SEPARATE_PRICING_ABOVE, type Plan } from "@/config/plans";
 import { getRepo } from "../db";
+import { analysisDailyLimit, billingEnabled } from "../env";
 import { ServiceError } from "../errors";
 import type { Role, Workspace } from "../types";
 
@@ -24,6 +25,8 @@ export interface AccessState {
  * makes a company read-only.
  */
 export function accessState(ws: Workspace): AccessState {
+  // With billing off, no subscription state ever blocks work (records are kept as they are).
+  if (!billingEnabled()) return { writable: true, message: null };
   if (ws.subscription_status === "active" || ws.subscription_status === "trialing") return { writable: true, message: null };
   if (ws.subscription_status === "past_due")
     return { writable: false, message: "Your last payment didn't go through. Update your card in Billing to keep working — you can still view and export." };
@@ -143,6 +146,7 @@ export function freeLimitMessage(role?: Role) {
 export async function assertCanAnalyze(ws: Workspace, count: number, opts: { itemIds?: string[]; role?: Role } = {}) {
   assertWritable(ws);
   if (ws.is_demo) return; // the sample company never touches real allowances
+  if (!billingEnabled()) return assertWithinDailySafeguard(ws, count);
   if (isFreeStart(ws)) {
     const free = await freeItemUsage(ws.id);
     const fresh = opts.itemIds ? opts.itemIds.filter((id) => !free.counted.has(id) && !free.pending.has(id)).length : count;
@@ -174,9 +178,29 @@ export async function assertCanAnalyze(ws: Workspace, count: number, opts: { ite
  * requests arrive at once or several servers share the queue.
  */
 export async function freeItemAvailableFor(ws: Workspace, itemId: string) {
-  if (ws.is_demo || !isFreeStart(ws)) return true;
+  if (!billingEnabled() || ws.is_demo || !isFreeStart(ws)) return true;
   const { counted } = await freeItemUsage(ws.id);
   return counted.has(itemId) || counted.size < FREE_ITEMS;
+}
+
+/**
+ * While billing is off: an ordinary safeguard against runaway or abusive use
+ * (not a plan limit). Counts analyses started in the last 24 hours.
+ */
+async function assertWithinDailySafeguard(ws: Workspace, count: number) {
+  const repo = await getRepo();
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const [recent, pending] = await Promise.all([
+    repo.countRows("usage_events", { match: { org_id: ws.id, kind: "item_analysis" }, gte: { field: "created_at", value: since } }),
+    repo.countRows("analysis_jobs", { match: { org_id: ws.id }, in: { field: "status", values: ["queued", "running"] } }),
+  ]);
+  const limit = analysisDailyLimit();
+  if (recent + pending + count <= limit) return;
+  throw new ServiceError(
+    `To keep the service reliable, each business can analyze up to ${limit.toLocaleString()} items in 24 hours, and this would go over. Your photos are saved — try the rest again later, or contact us if you need more.`,
+    429,
+    { code: "daily_safeguard" },
+  );
 }
 
 export async function seatUsage(ws: Workspace) {
@@ -184,5 +208,11 @@ export async function seatUsage(ws: Workspace) {
   const members = await repo.countRows("memberships", { match: { org_id: ws.id } });
   const invites = await repo.selectRows("invites", { match: { org_id: ws.id, accepted_at: null } });
   const pending = invites.filter((i) => i.expires_at > new Date().toISOString()).length;
-  return { members, pending, limit: planFor(ws).seats };
+  // Seat limits come from plans, so they're lifted while billing is off.
+  return { members, pending, limit: billingEnabled() ? planFor(ws).seats : Number.POSITIVE_INFINITY };
+}
+
+/** Billing endpoints refuse to act while billing is off, so this release can never start checkout or a charge. */
+export function assertBillingEnabled() {
+  if (!billingEnabled()) throw new ServiceError("Billing isn't part of this release.", 404);
 }

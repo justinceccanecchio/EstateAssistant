@@ -40,7 +40,7 @@ export function PrepSummary({ saleId, stats, outdated }: { saleId: string; stats
     },
   ];
   return (
-    <section aria-label="Sale progress" className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4" data-testid="prep-summary">
+    <section aria-label="Project progress" className="rounded-xl border border-stone-200 bg-white p-3 sm:p-4" data-testid="prep-summary">
       <ol className="grid gap-2 sm:grid-cols-3">
         {steps.map((s, i) => (
           <li key={s.title}>

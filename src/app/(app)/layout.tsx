@@ -6,7 +6,7 @@ import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { can, ROLE_LABELS } from "@/lib/auth/permissions";
 import { FREE_LIMIT_MESSAGE } from "@/config/plans";
 import { accessState, freeItemUsage, isFreeStart } from "@/lib/billing/entitlements";
-import { activeAiProvider, isSupabaseConfigured } from "@/lib/env";
+import { activeAiProvider, billingEnabled, isSupabaseConfigured } from "@/lib/env";
 import { companiesFor } from "@/lib/services/accounts";
 
 // Operator pages always reflect live data and current configuration.
@@ -16,16 +16,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ctx = await requirePageContext();
   const [company, companies] = await Promise.all([getCompany(ctx.workspaceId), companiesFor(ctx.userId!)]);
   const access = accessState(company);
-  const free = isFreeStart(company) && !company.is_demo ? await freeItemUsage(company.id) : null;
+  // Free-item notices only exist when billing is on (it is suspended for this release).
+  const free = billingEnabled() && isFreeStart(company) && !company.is_demo ? await freeItemUsage(company.id) : null;
   const isOwner = can(ctx.role, "billing");
 
-  const nav: NavLink[] = [{ href: "/dashboard", label: "Sales" }];
+  const nav: NavLink[] = [{ href: "/dashboard", label: "Projects" }];
   if (can(ctx.role, "members")) nav.push({ href: "/team", label: "Team" });
-  if (can(ctx.role, "billing")) nav.push({ href: "/billing", label: "Billing" });
+  if (can(ctx.role, "billing") && billingEnabled()) nav.push({ href: "/billing", label: "Billing" });
   if (can(ctx.role, "company_settings")) nav.push({ href: "/settings", label: "Settings" });
   if (ctx.isPlatformAdmin) nav.push({ href: "/admin", label: "Admin" });
 
-  const demoBits = [!isSupabaseConfigured() ? "Local mode: data is saved on this computer only" : null, activeAiProvider() === "mock" ? "photo recognition is off" : null].filter(Boolean);
+  const ai = activeAiProvider();
+  const demoBits = [
+    ai === "none" ? "AI analysis is not set up yet: you can upload and organize photos, but analysis needs an API key" : null,
+    ai === "mock" ? "Test analyzer: results are placeholders, not real AI" : null,
+    !isSupabaseConfigured() ? "Local mode: data is saved on this computer only" : null,
+  ].filter(Boolean);
   let notice: React.ReactNode = null;
   let tone: "amber" | "red" = "amber";
   if (!access.writable) {

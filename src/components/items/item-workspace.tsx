@@ -34,7 +34,7 @@ export interface ItemWorkspaceProps {
   latestRun: PricingRun | null;
   nav: { prev: string | null; next: string | null; nextNeedingReview: string | null; position: number; total: number };
   externalSources: string[];
-  aiProvider: "anthropic" | "mock";
+  aiProvider: "anthropic" | "mock" | "none";
   staleMs: number;
   maxAnalysisPhotos: number;
   fromReview: boolean;

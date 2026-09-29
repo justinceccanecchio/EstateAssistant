@@ -1,7 +1,7 @@
 import "server-only";
 import { PLANS } from "@/config/plans";
 import { getRepo } from "../db";
-import { env } from "../env";
+import { billingEnabled, env } from "../env";
 import type { AnalysisJob } from "../types";
 import { FREE_LIMIT_MESSAGE } from "@/config/plans";
 import { freeItemAvailableFor } from "../billing/entitlements";
@@ -14,7 +14,8 @@ const BACKOFF_MS = [30_000, 120_000, 300_000];
 async function concurrencyLimits(): Promise<Record<string, number>> {
   const repo = await getRepo();
   const limits: Record<string, number> = {};
-  for (const ws of await repo.listWorkspaces()) limits[ws.id] = ws.is_demo ? PLANS.business.concurrency : (PLANS[ws.plan] ?? PLANS.trial).concurrency;
+  // With billing off every business gets the standard concurrency; plans set it when billing is on.
+  for (const ws of await repo.listWorkspaces()) limits[ws.id] = ws.is_demo || !billingEnabled() ? PLANS.business.concurrency : (PLANS[ws.plan] ?? PLANS.trial).concurrency;
   return limits;
 }
 

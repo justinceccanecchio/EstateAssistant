@@ -19,7 +19,8 @@ export const env = {
   searchApiKey: process.env.SEARCH_API_KEY?.trim() || "",
   appUrl: (process.env.APP_URL?.trim() || "http://localhost:3000").replace(/\/$/, ""),
   dataDir: process.env.DATA_DIR?.trim() || (process.env.VERCEL ? "/tmp/estate-assistant-data" : ".data"),
-  demoSeed: process.env.DEMO_SEED?.trim() !== "false",
+  /** Seed the sample company into an empty local data file (development and tests only). */
+  demoSeed: process.env.DEMO_SEED?.trim() === "true",
   /** How long a running analysis may take before it counts as stalled and its job lease expires (default 5 min; lowered in tests). */
   analysisStaleMs: Math.max(2000, Number(process.env.ANALYSIS_STALE_MS) || 5 * 60 * 1000),
   /** Parallel analysis workers per queue drain on this server. */
@@ -46,13 +47,32 @@ export const isDemoMode = () => !isSupabaseConfigured();
  * Local storage is not the same as sample data: real companies can live in
  * the local file too.
  */
-export const isDemoCompanyAvailable = () => isDemoMode();
+export const isDemoCompanyAvailable = () => isDemoMode() && process.env.ENABLE_DEMO_COMPANY?.trim() === "true";
+
+/**
+ * Plans, free allowances and checkout. Off for this release: every business
+ * can use the whole workflow without choosing a plan or paying. Billing code
+ * and existing subscription records are kept; set BILLING_ENABLED=true to
+ * bring plans back. (Read at call time so tests can switch it.)
+ */
+export const billingEnabled = () => process.env.BILLING_ENABLED?.trim() === "true";
+
+/** Abuse safeguard while billing is off: analyses per business per 24 hours. */
+export const analysisDailyLimit = () => Math.max(1, Number(process.env.ANALYSIS_DAILY_LIMIT) || 3000);
 export const isStripeConfigured = () => Boolean(env.stripeSecretKey);
 export const isEmailConfigured = () => Boolean(env.resendApiKey);
 
 /** Which AI provider handles analysis. "mock" is deterministic and offline. */
-export function activeAiProvider(): "anthropic" | "mock" {
+/**
+ * Which AI provider handles analysis. The offline "mock" analyzer only runs
+ * when explicitly requested (AI_PROVIDER=mock, for tests and development) —
+ * it never stands in silently for real analysis. Without an API key the
+ * answer is "none" and analysis explains how to set it up.
+ */
+export function activeAiProvider(): "anthropic" | "mock" | "none" {
   if (env.aiProvider === "mock") return "mock";
-  if (env.aiProvider === "anthropic") return "anthropic";
-  return env.anthropicKey ? "anthropic" : "mock";
+  return env.anthropicKey ? "anthropic" : "none";
 }
+
+export const AI_NOT_CONFIGURED_MESSAGE =
+  "AI analysis isn't set up on this server yet, so nothing was analyzed. Your photos are saved. An administrator needs to add an Anthropic API key (ANTHROPIC_API_KEY); then choose Analyze again.";

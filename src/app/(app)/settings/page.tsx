@@ -1,6 +1,5 @@
 import { CheckCircle2, CircleSlash, FlaskConical, Hand } from "lucide-react";
 import { brand } from "@/config/brand";
-import Link from "next/link";
 import { CheckButton, SimulateFailures } from "@/components/settings/settings-client";
 import { CompanySettings } from "@/components/settings/company-settings";
 import { DEFAULT_COMMISSION_PCT } from "@/config/estimates";
@@ -8,6 +7,7 @@ import { resolveAssumptions } from "@/lib/estimates";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
+import { activeAiProvider } from "@/lib/env";
 import { integrationStatuses } from "@/lib/integrations";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +71,7 @@ export default async function SettingsPage() {
         <p className="text-xs text-stone-500">Configure integrations with environment variables (see .env.example and the README), then restart the app.</p>
       </section>
 
+      {activeAiProvider() === "mock" ? (
       <section aria-labelledby="test-heading">
         <Card>
           <CardHeader title={<span className="inline-flex items-center gap-2"><FlaskConical className="size-4 text-stone-500" aria-hidden /> Testing tools</span>} description="For demonstrating failure handling." />
@@ -80,16 +81,10 @@ export default async function SettingsPage() {
               <SimulateFailures current={workspace.settings.simulate_ai_failures ?? 0} />
               <p className="mt-2 text-xs text-stone-500">Photos and items stay saved; the item shows “Analysis failed” with a Retry button. Retrying updates the same item.</p>
             </div>
-            <div className="border-t border-stone-100 pt-4">
-              <p className="mb-2 text-sm font-medium text-stone-800">Demo company</p>
-              <Link href="/demo-company" className="text-sm font-medium text-brand-700 hover:underline">
-                Explore the separate demo company
-              </Link>
-              <p className="mt-2 text-xs text-stone-500">Sample data lives in its own company and never mixes with yours. Exit the demo to come back here.</p>
-            </div>
           </div>
         </Card>
       </section>
+      ) : null}
 
       <p className="text-xs text-stone-500">{brand.disclaimer}</p>
     </div>

@@ -3,7 +3,9 @@ import { approvalChecks, blockingChecks } from "../approval";
 import { getCompany, type RequestContext } from "../auth/context";
 import { assertCanAnalyze, freeItemUsage, freeLimitMessage, isFreeStart } from "../billing/entitlements";
 import { withOrgLock } from "../org-lock";
+import { aiConfigured } from "../ai";
 import { getRepo } from "../db";
+import { AI_NOT_CONFIGURED_MESSAGE, billingEnabled } from "../env";
 import type { ItemPatch } from "../db/repository";
 import { ServiceError } from "../errors";
 import { formatMoney } from "../format";
@@ -166,6 +168,7 @@ export async function runBulkAction(ctx: RequestContext, saleId: string, target:
       return { affected: patches.length, skipped, message };
     }
     case "analyze": {
+      if (!aiConfigured()) throw new ServiceError(AI_NOT_CONFIGURED_MESSAGE, 503, { code: "ai_not_configured" });
       const eligible = editable.filter((i) => {
         if (!photoCount.get(i.id)) {
           skipped.push({ item_number: i.item_number, reason: "No photos" });
@@ -182,7 +185,7 @@ export async function runBulkAction(ctx: RequestContext, saleId: string, target:
       await withOrgLock(ctx.workspaceId, async () => {
         const company = await getCompany(ctx.workspaceId);
         let toQueue = eligible;
-        if (isFreeStart(company) && !company.is_demo) {
+        if (billingEnabled() && isFreeStart(company) && !company.is_demo) {
           // Free start: items already counted (or waiting) don't use a new free item; the rest fill what's left.
           const free = await freeItemUsage(company.id);
           let left = free.remaining;

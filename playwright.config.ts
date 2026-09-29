@@ -35,6 +35,8 @@ export default defineConfig({
       AI_PROVIDER: "mock",
       // Allow the non-secure session cookie over http://localhost under `next start`.
       E2E: "1",
+      // The sample company and its one-click sign-in exist only for development and tests.
+      ENABLE_DEMO_COMPANY: "true",
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",

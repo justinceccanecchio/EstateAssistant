@@ -4,13 +4,20 @@ const email = z.string().trim().toLowerCase().email("Enter a valid email address
 const password = z.string().min(10, "Use at least 10 characters.").max(200);
 export const RoleSchema = z.enum(["owner", "admin", "pricer", "staff"]);
 
+/** Where to go after signing in: same-site paths only (never another site or an API route). */
+export function safeNext(v: unknown, fallback = "/dashboard") {
+  return typeof v === "string" && v.startsWith("/") && !v.startsWith("//") && !v.startsWith("/api/") && v.length < 300 ? v : fallback;
+}
+const next = z.string().max(300).optional();
+
 export const SignUpSchema = z.object({
-  company: z.string().trim().min(2, "Enter your company name.").max(120),
+  next,
+  company: z.string().trim().min(2, "Enter your business name.").max(120),
   name: z.string().trim().min(1, "Enter your name.").max(120),
   email,
   password,
 });
-export const SignInSchema = z.object({ email, password: z.string().min(1, "Enter your password.").max(200) });
+export const SignInSchema = z.object({ next, email, password: z.string().min(1, "Enter your password.").max(200) });
 export const MagicSchema = z.object({ email });
 export const TokenSchema = z.object({ token: z.string().min(10).max(200) });
 export const AcceptInviteSchema = z.object({

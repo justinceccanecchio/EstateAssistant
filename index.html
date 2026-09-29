@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EstateAssistant</title>
+<style>
+  :root { color-scheme: light; --brand: #2f6453; --ink: #1c1917; --muted: #57534e; --bg: #f7f5f1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; padding: 16px; }
+  main { width: 100%; max-width: 520px; text-align: center; }
+  h1 { display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 34px; margin: 0 0 8px; letter-spacing: -0.02em; }
+  p { color: var(--muted); margin: 8px 0; }
+  .card { margin-top: 28px; background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; padding: 22px; text-align: left; }
+  ol { margin: 8px 0 0; padding-left: 22px; } li { margin: 6px 0; }
+  code { background: #f5f5f4; padding: 2px 6px; border-radius: 6px; font-size: 14px; }
+  a.button, button { display: inline-block; margin-top: 16px; background: var(--brand); color: #fff; border: 0; border-radius: 10px;
+         padding: 11px 18px; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+  #status { font-weight: 600; color: var(--ink); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>
+    <svg width="44" height="44" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="#2f6453" stroke-width="3.2" stroke-linecap="square">
+      <path d="M3 14.5 L16 3 L29 14.5"/><path d="M9.2 9.5 H22.8"/><path d="M24.5 17.25 H7.5 V29 H24.5 M7.5 23.1 H20.5"/>
+    </svg>
+    EstateAssistant
+  </h1>
+  <p id="status" role="status">Checking whether the site is running…</p>
+
+  <div id="running" hidden>
+    <p>Opening the site…</p>
+    <a class="button" href="http://localhost:3000">Open EstateAssistant</a>
+  </div>
+
+  <div id="stopped" class="card" hidden>
+    <strong>The site isn't running yet.</strong>
+    <ol>
+      <li>In this same folder, double-click <strong>Open EstateAssistant.command</strong>.<br>
+        <small>(First time only: if macOS asks, right-click it and choose Open.)</small></li>
+      <li>Keep the Terminal window it opens running while you use the site.</li>
+    </ol>
+    <p style="margin-top:14px">Prefer Terminal? Run <code>cd ~/EstateAssistant</code> then <code>npm run dev</code>.</p>
+    <button type="button" id="retry">It's running — try again</button>
+  </div>
+</main>
+<script>
+  // A file:// page can't start the server; it can only check whether it's up and go there.
+  const URL_ = "http://localhost:3000/";
+  async function check() {
+    document.getElementById("status").textContent = "Checking whether the site is running…";
+    try {
+      await fetch(URL_, { mode: "no-cors", cache: "no-store" });
+      document.getElementById("status").textContent = "The site is running.";
+      document.getElementById("running").hidden = false;
+      document.getElementById("stopped").hidden = true;
+      location.href = URL_;
+    } catch {
+      document.getElementById("status").textContent = "Not running";
+      document.getElementById("stopped").hidden = false;
+      document.getElementById("running").hidden = true;
+    }
+  }
+  document.getElementById("retry").addEventListener("click", check);
+  check();
+</script>
+</body>
+</html>

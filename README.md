@@ -1,15 +1,15 @@
 # EstateAssistant
 
-Software for **estate sale companies** running large sales: photograph (or bulk-import) thousands of items, get researched price suggestions, give the family a sale estimate, sell on sale day from any phone, clear the leftovers, and settle up. Pricers make every final call; the AI drafts and cites its evidence.
+**Upload your item photos. Get organized descriptions and suggested estate-sale prices.**
 
-- **Companies and teams**: sign up and get your first 25 items free (no expiry, no card); invite owners, admins, pricers and staff with role-based permissions; switch between companies.
-- **Volume**: bulk photo import grouped by time taken, a durable background analysis queue (pause/resume/cancel, progress), bulk actions (approve with checks, pricing rules, category/room, assignment), server-side paging for 2,000+ item sales, CSV import, room assignments and "someone else has this open" notices.
-- **Estimates**: low / expected / high ranges from sell-through by category and day-by-day discounts, commission and fees → the client's net, walkthrough mode with rough counts, and a printable/PDF client estimate report.
-- **Learning loop**: what sold at your earlier sales shows up as "Your past sales" comparables, and your real sell-through and discounts can replace the default estimate assumptions.
-- **Sale day and after**: tag-number lookup, mark sold (partial sets, discounts, cash/card), holds, voids, live totals, leftovers (bulk lots, buyouts, donation, consignment), settlement report (PDF + CSV) and an unsold CSV.
-- **Billing**: Stripe Checkout, customer portal and verified webhooks (test mode), plan allowances, read-only mode when a trial ends or payment fails, and an internal admin view of projected revenue vs AI cost. Anything over 2,000 items per month is priced separately. Pricing lives in `src/config/plans.ts`.
+A service for estate-sale businesses: **Start a project → upload photos → review AI descriptions and suggested prices → save or export.**
 
-With no configuration at all it runs in **local mode**: data in a JSON file, an offline analyzer and a billing simulator. Local storage is not the same as sample data: a real company's records in the local file are real. Sample data lives only in the separate **demo company** (Heritage Estate Services), which is marked on every screen, never counts toward a real company's totals or pricing evidence, and is exited with **Exit demo** (your own session is restored). The homepage has four options: How it works, Pricing, Book a demo and Demo company. There is no public per-sale preview page.
+- **Projects:** create one with just a name; everything else is optional. Each business's projects, photos and results are private to its team.
+- **Uploads:** choose many photos, a whole folder (subfolders become suggested items), drag and drop on desktop, or take photos / pick from the library on a phone. Several photos can belong to one item; you check and edit the grouping (combine or split) before anything is analyzed. Uploads show progress, skip non-photos with a note, and failed files retry individually without losing the rest.
+- **AI results:** **Analyze items** runs Claude (Anthropic) on each item's photos: an editable name and description, identifying details, a suggested price or range with a short explanation and its uncertainty, and comparable evidence only when it genuinely exists. With no comparables, the price is labeled as an **AI estimate — not based on comparable sales**; nothing is invented. Results save as they finish; failed items retry on their own.
+- **Review and use:** a results view with photo, name, price and status; open an item to see all its photos, edit, and approve your final price (AI suggestions and approved prices are always shown separately). Export CSV/PDF and print tags.
+- **No plans or payment in this release:** billing is suspended (`BILLING_ENABLED` off). An ordinary daily safeguard (`ANALYSIS_DAILY_LIMIT`, default 3,000 analyses per business per 24 hours) protects against runaway use.
+- **Also included** (reachable from a project's "More" menu): estimates and client reports, sale-day selling, and settlement.
 
 ## Contents
 
@@ -32,22 +32,18 @@ With no configuration at all it runs in **local mode**: data in a JSON file, an 
 
 ## Quick start
 
-Requirements: **Node.js 20.9+** (developed on Node 24) and npm.
+Requirements: **Node.js 20.9+** and npm.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:3000. With no configuration the app runs in **demo mode**:
+Open http://localhost:3000 (or double-click `Open EstateAssistant.command`). Choose **Start a project**, create an account, and upload photos.
 
-- Data is stored in a local JSON file (`.data/db.json`) and photos in `.data/photos/`.
-- A demo company, **Heritage Estate Services (demo)**, is seeded automatically with three demo users (owner, pricer, staff), the "Maple Street" sample sale (8 items with illustrations and fixture comparables), a finished sale with sold history, a 2,000-item sale and a walkthrough estimate. Everything is labeled **DEMO**. Open **Demo company** on the homepage (`/demo-company`). Interactive demo access is only offered where the database is local; on a shared deployment that page explains how to book a live demo instead.
-- You can also sign up a new company at `/signup`; invite and magic-link emails are shown on screen in demo mode.
-- Photo recognition is **off**: the offline demo analyzer does not look at photos. It builds a placeholder draft from the optional "What is it?" label, and the capture screen says so plainly. Price suggestions are calculated from your comparables with transparent rules.
-- Existing local data files from earlier versions are upgraded in place on first read; nothing is deleted.
-
-To get real photo analysis, add `ANTHROPIC_API_KEY` to `.env.local` (see below) and restart.
+- **Real AI analysis needs an Anthropic API key.** Put `ANTHROPIC_API_KEY=...` in `.env.local` and restart. Without it you can upload and organize photos, and **Analyze** explains that AI isn't set up. It never falls back to placeholder results.
+- Without Supabase settings, data is stored on this computer in `.data/` (**local mode**). That's real data; use Supabase for a hosted deployment.
+- For development and automated tests only: `AI_PROVIDER=mock` enables an offline test analyzer (its results are labeled as placeholders), and `DEMO_SEED=true` with `ENABLE_DEMO_COMPANY=true` seeds a sample company with a one-click sign-in. Neither is on by default or linked from the customer experience.
 
 ### Commands
 
@@ -59,7 +55,7 @@ To get real photo analysis, add `ANTHROPIC_API_KEY` to `.env.local` (see below) 
 | `npm run typecheck` | Generate Next route types, then `tsc --noEmit` |
 | `npm test` | Unit + integration tests (Vitest) |
 | `npm run test:e2e` | End-to-end tests (Playwright; builds the app, uses mock AI) |
-| `npm run db:seed` | Seed the demo company into the configured backend (Supabase or local) |
+| `npm run db:seed` | Seed the sample company (development/testing only) |
 | `npm run demo:images` | Regenerate demo illustrations in `public/demo` |
 
 First-time Playwright setup: `npx playwright install chromium`.
@@ -294,6 +290,8 @@ To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/
 
 ## Plans, limits and billing
 
+> **Suspended in this release.** With `BILLING_ENABLED` unset, nobody is asked to choose a plan or pay: plan limits, the free allowance, seat limits and read-only states are off; checkout, portal, overage and simulator endpoints return 404; the Billing page isn't offered. Existing subscription records are kept unchanged, and the Stripe webhook still syncs any real subscription if Stripe is configured. The rules below apply only when `BILLING_ENABLED=true`.
+
 Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 750 AI-analyzed items; Business $150/mo: 10 seats, 2,000 items; Enterprise: custom). **Every new company's first 25 items are free** — a one-time allowance of 25 distinct, successfully analyzed items, shared by the team, with no time limit. **Anything over 2,000 items per month is priced separately** and is never charged automatically. On Professional an owner may allow extra items at $12 per 100, up to 2,000 a month in total. An item counts each time the AI reads its photos (re-analyzing counts again). One item analysis costs roughly $0.05–$0.15 with the default model, so allowances are sized to keep AI cost well under the price.
 
 - Only AI photo analysis is metered. Manual pricing, estimates, selling and settlement are unlimited.
@@ -310,8 +308,8 @@ Authentication is app-managed (scrypt password hashes, httpOnly session cookie s
 ## Testing
 
 ```bash
-npm test          # 100 unit/integration tests
-npm run test:e2e  # 25 Playwright tests (desktop + phone)
+npm test          # 108 unit/integration tests
+npm run test:e2e  # 28 Playwright tests (desktop + phone)
 ```
 
 - **Unit / integration (Vitest).** Covers AI output validation and normalization, pricing schema and guardrails, asking-vs-sold handling, evidence grading, status transitions, CSV escaping and formula-injection protection, tag logic, and sale stats. Service tests run against the real local repository and photo pipeline: idempotent creation, failure then retry without duplicates, operator edits surviving re-analysis, abstention with zero comparables, and approval that keeps both prices. The Anthropic provider is tested against a **local fake API server**, which checks request shape, structured-output parsing, reference mapping and error mapping.

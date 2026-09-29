@@ -41,11 +41,11 @@ function FormError({ error }: { error: string | null }) {
   ) : null;
 }
 
-export function SignUpForm() {
+export function SignUpForm({ next }: { next?: string }) {
   const { submit, busy, error } = useSubmit("/api/auth/signup");
   return (
-    <form onSubmit={(e) => submit(e)} className="space-y-4" noValidate>
-      <Field label="Company name" htmlFor="company">
+    <form onSubmit={(e) => submit(e, { next })} className="space-y-4" noValidate>
+      <Field label="Business name" htmlFor="company">
         <Input id="company" name="company" autoComplete="organization" required />
       </Field>
       <Field label="Your name" htmlFor="name">
@@ -59,13 +59,13 @@ export function SignUpForm() {
       </Field>
       <FormError error={error} />
       <Button type="submit" className="w-full" loading={busy}>
-        Try 25 items free
+        Create account
       </Button>
     </form>
   );
 }
 
-export function SignInForm() {
+export function SignInForm({ next }: { next?: string }) {
   const pw = useSubmit("/api/auth/signin");
   const magic = useSubmit("/api/auth/magic");
   const [mode, setMode] = useState<"password" | "magic">("password");
@@ -74,7 +74,7 @@ export function SignInForm() {
   return (
     <div className="space-y-6">
       {mode === "password" ? (
-        <form onSubmit={(e) => pw.submit(e)} className="space-y-4" noValidate>
+        <form onSubmit={(e) => pw.submit(e, { next })} className="space-y-4" noValidate>
           <Field label="Email" htmlFor="email">
             <Input id="email" name="email" type="email" autoComplete="email" required />
           </Field>
@@ -122,12 +122,6 @@ export function SignInForm() {
           </button>
         </form>
       )}
-      <p className="text-center text-sm text-stone-600">
-        Just looking?{" "}
-        <Link href="/demo-company" className="font-medium text-brand-700 hover:underline">
-          Explore the demo company
-        </Link>
-      </p>
     </div>
   );
 }
@@ -183,7 +177,7 @@ export function DemoRequestForm() {
   if (done)
     return (
       <p role="status" className="rounded-lg bg-brand-50 p-4 text-stone-800">
-        Thanks—we&apos;ll be in touch within one business day to set up a time.
+        Thanks—we&apos;ll be in touch within one business day.
       </p>
     );
   return (
@@ -221,7 +215,7 @@ export function DemoRequestForm() {
       <div className="sm:col-span-2">
         <FormError error={error} />
         <Button type="submit" loading={busy} className="mt-2">
-          Request a demo
+          Send
         </Button>
       </div>
     </form>

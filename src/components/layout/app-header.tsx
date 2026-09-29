@@ -19,7 +19,7 @@ export function AppHeader({ notice, noticeTone = "amber", nav, account }: { noti
         </div>
       ) : null}
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-        <Logo href="/" />
+        <Logo href="/" compact />
         <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5 text-sm">
           {nav.map((n, i) => (
             // On phones only "Sales" stays in the bar; the rest live in the account menu.

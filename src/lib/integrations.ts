@@ -27,7 +27,7 @@ export function integrationStatuses(): IntegrationStatus[] {
       enables: "Reads item photos and drafts titles, descriptions, identifiers and search terms; weighs comparables for price suggestions.",
       details: env.anthropicKey
         ? [`Model: ${env.anthropicModel}`, `Effort: ${env.anthropicEffort}`]
-        : ["Without a key, an offline demo analyzer creates clearly-labeled placeholder drafts and prices are calculated from your comparables."],
+        : ["Without a key, photos can be uploaded and organized, but Analyze explains that AI isn't set up. Prices can still be calculated from comparables you add."],
       checkable: Boolean(env.anthropicKey),
     },
     {

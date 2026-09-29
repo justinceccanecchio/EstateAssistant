@@ -85,7 +85,7 @@ test("no content is clipped or pushed off-screen on a 320px phone", async ({ pag
   await page.getByRole("link", { name: /Maple Street Estate Sale/ }).click();
   const sale = new URL(page.url()).pathname;
   const itemHref = await page.getByRole("list", { name: "Items" }).getByRole("link").first().getAttribute("href");
-  for (const path of ["/", "/dashboard", "/sales/new", sale, `${sale}/items/new`, itemHref!, `${sale}/review`, `${sale}/tags`, `${sale}/export`, `${sale}/estimate`, `${sale}/sell`, `${sale}/settlement`, `${sale}/import`, "/team", "/billing", "/settings", "/demo", "/pricing", "/demo-company"]) {
+  for (const path of ["/", "/dashboard", "/projects/new", sale, `${sale}/items/new`, itemHref!, `${sale}/review`, `${sale}/tags`, `${sale}/export`, `${sale}/estimate`, `${sale}/sell`, `${sale}/settlement`, `${sale}/import`, "/team", "/settings", "/how-it-works", "/contact"]) {
     await page.goto(path, { waitUntil: "networkidle" });
     const offscreen = await page.evaluate(() => {
       const W = document.documentElement.clientWidth;

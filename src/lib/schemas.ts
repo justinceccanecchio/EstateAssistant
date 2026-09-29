@@ -78,6 +78,16 @@ export const AnalysisOutputSchema = z.object({
   search_terms_for_comparables: z.array(z.string()),
   special_review_recommended: z.boolean(),
   special_review_reason: z.string().nullable(),
+  value_estimate: z
+    .object({
+      low: z.number().nullable(),
+      high: z.number().nullable(),
+      confidence: z.enum(["low", "medium"]),
+      reasoning: z.string(),
+    })
+    .nullable()
+    .optional()
+    .describe("Rough estate-sale price range in USD from general knowledge, NOT from specific sales. Null when photos are too limited or the item needs a specialist."),
 });
 export type AnalysisOutput = z.infer<typeof AnalysisOutputSchema>;
 

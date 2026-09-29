@@ -32,7 +32,7 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!values.name.trim()) {
-      setError("Give the sale a name");
+      setError("Give the project a name");
       return;
     }
     setSaving(true);
@@ -41,13 +41,14 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
         const { mode: _mode, ...patch } = values;
         void _mode;
         await api(`/api/sales/${sale.id}`, { method: "PATCH", json: patch });
-        toast("Sale updated");
+        toast("Project updated");
         router.refresh();
         onDone?.();
         setSaving(false);
       } else {
         const created = await api<{ sale: Sale }>("/api/sales", { method: "POST", json: values });
-        router.push(values.mode === "walkthrough" ? `/sales/${created.sale.id}/estimate` : `/sales/${created.sale.id}`);
+        // Straight to uploading photos (walkthroughs start on the estimate).
+        router.push(values.mode === "walkthrough" ? `/sales/${created.sale.id}/estimate` : `/sales/${created.sale.id}/import`);
       }
     } catch (err) {
       toast((err as Error).message, "error");
@@ -55,32 +56,15 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
     }
   }
 
-  return (
-    <form onSubmit={submit} className="space-y-5" noValidate>
-      <Field label="Sale name" htmlFor="sale-name" error={error} hint="Something you'll recognize, like the street or family name.">
-        <Input
-          id="sale-name"
-          name="name"
-          autoFocus={!sale}
-          value={values.name}
-          onChange={(e) => {
-            setError(null);
-            set("name")(e);
-          }}
-          placeholder="e.g. Maple Street Estate Sale"
-          aria-invalid={Boolean(error)}
-          maxLength={120}
-          className="h-12 text-base"
-        />
-      </Field>
-
+  const details = (
+    <>
       {!sale ? (
         <fieldset>
-          <legend className="mb-2 text-sm font-medium text-stone-700">What kind of job is this?</legend>
+          <legend className="mb-2 text-sm font-medium text-stone-700">What kind of project is this?</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {(
               [
-                ["full", "Full sale", "Photograph and price every item, then sell."],
+                ["full", "Full inventory", "Photograph and price every item."],
                 ["walkthrough", "Walkthrough estimate", "Quick visit for a prospective client: key items plus rough counts."],
               ] as const
             ).map(([id, label, text]) => (
@@ -101,7 +85,6 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
       </Field>
 
       <fieldset className="space-y-4">
-        <legend className="mb-3 text-sm font-medium text-stone-500">Optional details</legend>
         <Field label="Street address" htmlFor="sale-address">
           <Input id="sale-address" value={values.address} onChange={set("address")} autoComplete="street-address" />
         </Field>
@@ -129,9 +112,40 @@ export function SaleForm({ sale, onDone }: { sale?: Sale; onDone?: () => void })
         </Field>
       </fieldset>
 
+    </>
+  );
+
+  return (
+    <form onSubmit={submit} className="space-y-5" noValidate>
+      <Field label="Project name" htmlFor="sale-name" error={error} hint="Something you'll recognize, like the house or family name.">
+        <Input
+          id="sale-name"
+          name="name"
+          autoFocus={!sale}
+          value={values.name}
+          onChange={(e) => {
+            setError(null);
+            set("name")(e);
+          }}
+          placeholder="e.g. Maple Street estate"
+          aria-invalid={Boolean(error)}
+          maxLength={120}
+          className="h-12 text-base"
+        />
+      </Field>
+
+      {sale ? (
+        <div className="space-y-5">{details}</div>
+      ) : (
+        <details className="group rounded-lg border border-stone-200 bg-stone-50/50 p-3" data-testid="project-more-details">
+          <summary className="cursor-pointer text-sm font-medium text-stone-700">Add details (optional)</summary>
+          <div className="mt-4 space-y-5">{details}</div>
+        </details>
+      )}
+
       <div className="flex gap-3">
         <Button type="submit" size="lg" loading={saving} className="flex-1 sm:flex-none">
-          {sale ? "Save changes" : "Create sale"}
+          {sale ? "Save changes" : "Create project"}
         </Button>
         {onDone ? (
           <Button variant="ghost" size="lg" onClick={onDone}>

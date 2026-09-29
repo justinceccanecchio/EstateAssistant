@@ -13,6 +13,8 @@ import type { Item, ItemSale, Sale } from "@/lib/types";
 const dataDir = mkdtempSync(path.join(os.tmpdir(), "ea-sep-"));
 process.env.DATA_DIR = dataDir;
 process.env.AI_PROVIDER = "mock";
+// These tests cover plan rules, which are kept for later but switched off in this release.
+process.env.BILLING_ENABLED = "true";
 process.env.DEMO_SEED = "false";
 delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;
