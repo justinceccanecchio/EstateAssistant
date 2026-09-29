@@ -47,7 +47,7 @@ export default async function DemoCompanyPage() {
       <p className="mt-4 text-sm text-stone-500">
         Ready to use it for real?{" "}
         <Link href="/signup" className="font-medium text-brand-700 hover:underline">
-          Start a free trial
+          Try 25 items free
         </Link>
         .
       </p>

@@ -3,7 +3,9 @@ import { PLANS } from "@/config/plans";
 import { getRepo } from "../db";
 import { env } from "../env";
 import type { AnalysisJob } from "../types";
-import { runAnalysis } from "./items";
+import { FREE_LIMIT_MESSAGE } from "@/config/plans";
+import { freeItemAvailableFor } from "../billing/entitlements";
+import { releaseQueuedRun, runAnalysis } from "./items";
 
 /** Errors worth retrying automatically (the service was busy or unreachable). */
 const RETRYABLE = new Set(["rate_limit", "timeout", "unavailable"]);
@@ -22,6 +24,13 @@ export async function processJob(job: AnalysisJob): Promise<AnalysisJob["status"
   if (!job.run_id) {
     await repo.updateRow("analysis_jobs", job.id, { status: "failed", last_error: "Job has no run id" });
     return "failed";
+  }
+  // Free start: re-check right before running (exact, since free companies run one analysis at a time).
+  const company = await repo.getWorkspace(job.org_id);
+  if (company && !(await freeItemAvailableFor(company, job.item_id))) {
+    await releaseQueuedRun(job.item_id, job.run_id, FREE_LIMIT_MESSAGE);
+    await repo.updateRow("analysis_jobs", job.id, { status: "canceled", locked_until: null, last_error: "Free items used" });
+    return "canceled";
   }
   const outcome = await runAnalysis(job.item_id, job.run_id, { canRetry: (code) => RETRYABLE.has(code) && job.attempts < job.max_attempts });
   if (outcome === "retry") {

@@ -9,7 +9,7 @@ export const metadata = { title: "Sign in" };
 export default async function SignInPage() {
   if (await getSessionContext()) redirect("/dashboard");
   return (
-    <AuthCard title="Sign in" subtitle="Welcome back." footer={<>New to EstateAssistant? <Link href="/signup" className="font-medium text-brand-700 hover:underline">Start a free trial</Link></>}>
+    <AuthCard title="Sign in" subtitle="Welcome back." footer={<>New to EstateAssistant? <Link href="/signup" className="font-medium text-brand-700 hover:underline">Try 25 items free</Link></>}>
       <SignInForm />
     </AuthCard>
   );

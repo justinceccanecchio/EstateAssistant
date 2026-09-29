@@ -109,11 +109,12 @@ describe("roles and plan access", () => {
     expect(can("admin", "billing")).toBe(false);
     expect(can("owner", "billing")).toBe(true);
   });
-  it("trial, expired trial, past due and canceled", async () => {
+  it("the free start never expires; past due and canceled are read-only", async () => {
     const { accessState } = await import("@/lib/billing/entitlements");
-    const ws = (over: Partial<Workspace>) => ({ is_demo: false, subscription_status: "trialing", trial_ends_at: null, ...over }) as Workspace;
-    expect(accessState(ws({ trial_ends_at: new Date(Date.now() + 5 * 86400000).toISOString() })).writable).toBe(true);
-    expect(accessState(ws({ trial_ends_at: new Date(Date.now() - 1000).toISOString() })).writable).toBe(false);
+    const ws = (over: Partial<Workspace>) => ({ is_demo: false, plan: "trial", subscription_status: "trialing", trial_ends_at: null, ...over }) as Workspace;
+    expect(accessState(ws({})).writable).toBe(true);
+    // An old trial end date in the past no longer locks anyone out.
+    expect(accessState(ws({ trial_ends_at: new Date(Date.now() - 86400000).toISOString() })).writable).toBe(true);
     expect(accessState(ws({ subscription_status: "past_due" })).message).toMatch(/payment/i);
     expect(accessState(ws({ subscription_status: "canceled" })).writable).toBe(false);
     expect(accessState(ws({ subscription_status: "active" })).writable).toBe(true);

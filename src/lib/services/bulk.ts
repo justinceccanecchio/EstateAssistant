@@ -1,7 +1,8 @@
 import "server-only";
 import { approvalChecks, blockingChecks } from "../approval";
 import { getCompany, type RequestContext } from "../auth/context";
-import { assertCanAnalyze } from "../billing/entitlements";
+import { assertCanAnalyze, freeItemUsage, freeLimitMessage, isFreeStart } from "../billing/entitlements";
+import { withOrgLock } from "../org-lock";
 import { getRepo } from "../db";
 import type { ItemPatch } from "../db/repository";
 import { ServiceError } from "../errors";
@@ -176,16 +177,37 @@ export async function runBulkAction(ctx: RequestContext, saleId: string, target:
         }
         return true;
       });
-      await assertCanAnalyze(await getCompany(ctx.workspaceId), eligible.length);
       let queued = 0;
-      for (const i of eligible) {
-        try {
-          const r = await queueAnalysis(ctx, i.id, { skipAllowanceCheck: true });
-          if (!r.alreadyRunning) queued += 1;
-        } catch (err) {
-          skipped.push({ item_number: i.item_number, reason: err instanceof Error ? err.message : "Couldn't queue" });
+      // Check-and-enqueue as one step per company, so simultaneous requests can't overshoot a limit.
+      await withOrgLock(ctx.workspaceId, async () => {
+        const company = await getCompany(ctx.workspaceId);
+        let toQueue = eligible;
+        if (isFreeStart(company) && !company.is_demo) {
+          // Free start: items already counted (or waiting) don't use a new free item; the rest fill what's left.
+          const free = await freeItemUsage(company.id);
+          let left = free.remaining;
+          toQueue = eligible.filter((i) => {
+            if (free.counted.has(i.id) || free.pending.has(i.id)) return true;
+            if (left > 0) {
+              left -= 1;
+              return true;
+            }
+            skipped.push({ item_number: i.item_number, reason: freeLimitMessage(ctx.role) });
+            return false;
+          });
+          if (!toQueue.length && eligible.length) throw new ServiceError(freeLimitMessage(ctx.role), 402, { code: "free_items_used" });
+        } else {
+          await assertCanAnalyze(company, eligible.length, { role: ctx.role });
         }
-      }
+        for (const i of toQueue) {
+          try {
+            const r = await queueAnalysis(ctx, i.id, { skipAllowanceCheck: true });
+            if (!r.alreadyRunning) queued += 1;
+          } catch (err) {
+            skipped.push({ item_number: i.item_number, reason: err instanceof Error ? err.message : "Couldn't queue" });
+          }
+        }
+      });
       const message = `Queued ${queued} item${queued === 1 ? "" : "s"} for analysis`;
       await logSummary(message);
       return { affected: queued, skipped, message, queuedJobs: queued };

@@ -19,17 +19,17 @@ test("company flow: signup → trial → invite → bulk import → analyze → 
   test.setTimeout(240_000);
   const errors = trackConsoleErrors(page);
 
-  // Sign up: a new company on a 14-day trial, with me as owner.
+  // Sign up: a new company on the free start (first 25 items), with me as owner.
   await page.goto("/signup");
   await page.getByLabel("Company name").fill(owner.company);
   await page.getByLabel("Your name").fill(owner.name);
   await page.getByLabel("Work email").fill(owner.email);
   await page.getByLabel("Password").fill(owner.password);
-  await page.getByRole("button", { name: "Start free trial" }).click();
+  await page.getByRole("button", { name: "Try 25 items free" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
   await expect(page.getByTestId("current-company")).toHaveText(owner.company);
   await page.goto("/billing");
-  await expect(page.getByText(/Trial · 14 days left/)).toBeVisible();
+  await expect(page.getByTestId("usage-count")).toContainText("0 of 25 free items used");
 
   // Invite a staff member (demo mode shows the link instead of emailing it).
   await page.goto("/team");
@@ -125,38 +125,60 @@ test("company flow: signup → trial → invite → bulk import → analyze → 
   expect(errors).toEqual([]);
 });
 
-test("the trial allowance stops new analysis with a clear message; manual work continues", async ({ page }) => {
+test("25 free items: the 25th works, the 26th needs a plan, choosing a plan continues", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.goto("/signup");
+  await expect(page.getByText("Your first 25 items are free. Choose a plan to continue after that. No credit card required to get started.")).toBeVisible();
   await page.getByLabel("Company name").fill(`Limit Co ${stamp}`);
   await page.getByLabel("Your name").fill("Lee Limit");
   await page.getByLabel("Work email").fill(`limit-${stamp}@limit.test`);
   await page.getByLabel("Password").fill("limit-password-123");
-  await page.getByRole("button", { name: "Start free trial" }).click();
+  await page.getByRole("button", { name: "Try 25 items free" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
-  const sale = await api(page, "POST", "/api/sales", { name: "Limit Sale" });
-  const saleId = sale.body.sale.id;
+  const saleId = (await api(page, "POST", "/api/sales", { name: "Limit Sale" })).body.sale.id;
 
-  const statuses: number[] = [];
-  let lastError = "";
-  for (let n = 0; n < 5; n++) {
-    const created = await api(page, "POST", `/api/sales/${saleId}/items`, { client_request_id: `limit-item-${stamp}-${n}`, quick_label: "lamp" });
-    const itemId = created.body.item.id;
-    const up = await page.request.post(`/api/items/${itemId}/photos`, { multipart: { file: { name: "a.jpg", mimeType: "image/jpeg", buffer: readFileSync(fixtures[0]) }, client_upload_id: `limit-${stamp}-${n}` } });
-    expect(up.ok()).toBeTruthy();
-    const res = await api(page, "POST", `/api/items/${itemId}/analyze`);
-    statuses.push(res.status);
-    if (res.status !== 200) lastError = res.body.error;
-  }
-  expect(statuses.slice(0, 4)).toEqual([202, 202, 202, 202]); // E2E trial allowance = 4
-  expect(statuses[4]).toBe(402);
-  expect(lastError).toMatch(/trial includes 4 analyzed items/i);
-  expect(lastError).toMatch(/price items manually/i);
+  const makeItem = async (n: number, photos = 1) => {
+    const itemId = (await api(page, "POST", `/api/sales/${saleId}/items`, { client_request_id: `limit-item-${stamp}-${n}`, quick_label: "lamp" })).body.item.id;
+    for (let p = 0; p < photos; p++) {
+      const up = await page.request.post(`/api/items/${itemId}/photos`, { multipart: { file: { name: "a.jpg", mimeType: "image/jpeg", buffer: readFileSync(fixtures[p % fixtures.length]) }, client_upload_id: `limit-${stamp}-${n}-${p}` } });
+      expect(up.ok()).toBeTruthy();
+    }
+    return itemId as string;
+  };
+  const ids: string[] = [];
+  for (let n = 0; n < 25; n++) ids.push(await makeItem(n, n === 0 ? 3 : 1)); // three photos of one item = one item
+  // Ask for all 25 (with a repeat of the first) — the queue runs them one at a time.
+  const bulk = await api(page, "POST", `/api/sales/${saleId}/bulk`, { ids, action: "analyze" });
+  expect(bulk.status).toBe(200);
+  expect((await api(page, "POST", `/api/items/${ids[0]}/analyze`)).body.alreadyRunning).toBe(true);
+  await expect
+    .poll(async () => (await api(page, "GET", `/api/sales/${saleId}/items`)).body.items.filter((i: { status: string }) => i.status === "needs_review").length, { timeout: 120_000, intervals: [1000] })
+    .toBe(25);
 
-  // Manual pricing still works over the limit.
-  const items = (await api(page, "GET", `/api/sales/${saleId}/items`)).body.items;
-  expect((await api(page, "PATCH", `/api/items/${items[items.length - 1].id}`, { draft_price: 12 })).status).toBe(200);
   await page.goto("/billing");
-  await expect(page.getByTestId("usage-count")).toContainText("4");
+  await expect(page.getByTestId("usage-count")).toContainText("25 of 25 free items used");
+  await expect(page.getByTestId("free-used")).toHaveText("You’ve used your 25 free items. Choose a plan to continue.");
+  await expect(page.getByTestId("free-limit-notice").getByRole("link", { name: "Choose a plan" })).toBeVisible();
+
+  const item26 = await makeItem(26);
+  const blocked = await api(page, "POST", `/api/items/${item26}/analyze`);
+  expect(blocked.status).toBe(402);
+  expect(blocked.body.error).toBe("You’ve used your 25 free items. Choose a plan to continue.");
+  // Existing work stays usable.
+  expect((await api(page, "PATCH", `/api/items/${ids[3]}`, { draft_price: 12 })).status).toBe(200);
+  expect((await page.request.get(`/api/sales/${saleId}/export/csv`)).ok()).toBeTruthy();
+  // Deleting an item doesn't give a free item back.
+  expect((await api(page, "DELETE", `/api/items/${ids[4]}`)).status).toBe(200);
+  expect((await api(page, "POST", `/api/items/${item26}/analyze`)).status).toBe(402);
+
+  // Choose a plan (simulated checkout in local mode), then work continues.
+  await page.getByTestId("free-limit-notice").getByRole("link", { name: "Choose a plan" }).click();
+  await page.getByRole("button", { name: "Choose Professional" }).click();
+  await expect(page.getByText("plan changed without payment (simulated)")).toBeVisible();
+  expect((await api(page, "POST", `/api/items/${item26}/analyze`)).status).toBe(202);
+  await expect
+    .poll(async () => (await api(page, "GET", `/api/items/${item26}`)).body.item?.status, { timeout: 30_000 })
+    .toBe("needs_review");
 });
 
 test("companies can't see each other's sales, items or photos", async ({ page, browser }) => {
@@ -177,7 +199,7 @@ test("companies can't see each other's sales, items or photos", async ({ page, b
   await b.getByLabel("Your name").fill("Owen Other");
   await b.getByLabel("Work email").fill(`other-${stamp}@other.test`);
   await b.getByLabel("Password").fill("other-password-123");
-  await b.getByRole("button", { name: "Start free trial" }).click();
+  await b.getByRole("button", { name: "Try 25 items free" }).click();
   await expect(b).toHaveURL(/\/dashboard/);
   await expect(b.getByText("Maple Street Estate Sale")).toHaveCount(0);
 

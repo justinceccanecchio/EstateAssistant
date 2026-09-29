@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
-import { OVERAGE, PLANS, PUBLIC_PLANS, SEPARATE_PRICING_ABOVE, TRIAL_DAYS } from "@/config/plans";
+import { FREE_CTA, FREE_OFFER, ITEM_COUNT_NOTE, OVERAGE, PLANS, PUBLIC_PLANS, SEPARATE_PRICING_ABOVE } from "@/config/plans";
 import { ButtonLink } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
@@ -11,7 +11,7 @@ export default function PricingPage() {
     <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6">
       <h1 className="text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl">Pricing for estate sale companies</h1>
       <p className="mt-3 max-w-2xl text-lg text-stone-600">
-        Every plan starts with a {TRIAL_DAYS}-day free trial ({PLANS.trial.itemsPerPeriod} AI-analyzed items, no card). Manual pricing, estimates, selling and settlement are never metered—an item counts toward your allowance each time the AI reads its photos (re-analyzing counts again).
+        <span data-testid="free-offer">{FREE_OFFER}</span> Pricing by hand, estimates, selling and settlement are never metered. {ITEM_COUNT_NOTE} On paid plans, re-analyzing an item counts again.
       </p>
       <ul className="mt-10 grid gap-5 lg:grid-cols-3" data-testid="plans">
         {PUBLIC_PLANS.map((id) => {
@@ -40,7 +40,7 @@ export default function PricingPage() {
                 ))}
               </ul>
               <ButtonLink href={plan.priceMonthly != null ? "/signup" : "/contact"} variant={featured ? "primary" : "secondary"} className="mt-6">
-                {plan.priceMonthly != null ? "Start free trial" : "Talk to us"}
+                {plan.priceMonthly != null ? FREE_CTA : "Talk to us"}
               </ButtonLink>
             </li>
           );

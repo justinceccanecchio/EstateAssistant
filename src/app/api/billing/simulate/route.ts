@@ -3,7 +3,7 @@ import { getCompany } from "@/lib/auth/context";
 import { simulate } from "@/lib/billing/stripe";
 import { route, readJson } from "@/lib/http";
 
-const Schema = z.object({ plan: z.enum(["professional", "business", "enterprise"]).optional(), status: z.enum(["active", "past_due", "canceled", "trialing", "trial_expired"]) });
+const Schema = z.object({ plan: z.enum(["professional", "business", "enterprise"]).optional(), status: z.enum(["active", "past_due", "canceled", "trialing"]) });
 
 /** Local demo mode only (simulate() refuses otherwise). */
 export const POST = route({ perm: "billing" }, async ({ ctx, req }) => {

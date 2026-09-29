@@ -8,6 +8,7 @@ import { approvalChecks, blockingChecks, missingAcknowledgements } from "../appr
 import { getCompany, type RequestContext } from "../auth/context";
 import { can, STAFF_ITEM_FIELDS } from "../auth/permissions";
 import { assertCanAnalyze } from "../billing/entitlements";
+import { withOrgLock } from "../org-lock";
 import { findHistoryComparables } from "./history";
 import { configuredProviders } from "../comps";
 import { manualComparable } from "../comps/providers/manual";
@@ -269,10 +270,19 @@ export function staleAnalysisMs() {
  * simultaneous requests can never start duplicate runs. If a run is already
  * in flight, its id is returned. The caller schedules runAnalysis().
  */
-export async function queueAnalysis(
+export function queueAnalysis(
   ctx: RequestContext,
   itemId: string,
   opts: { skipAllowanceCheck?: boolean } = {},
+): Promise<{ runId: string; jobId: string | null; alreadyRunning: boolean; item: Item }> {
+  // Callers that already checked the allowance (bulk) hold the company lock themselves.
+  return opts.skipAllowanceCheck ? queueAnalysisUnlocked(ctx, itemId, opts) : withOrgLock(ctx.workspaceId, () => queueAnalysisUnlocked(ctx, itemId, opts));
+}
+
+async function queueAnalysisUnlocked(
+  ctx: RequestContext,
+  itemId: string,
+  opts: { skipAllowanceCheck?: boolean },
 ): Promise<{ runId: string; jobId: string | null; alreadyRunning: boolean; item: Item }> {
   const item = await loadItem(ctx, itemId);
   assertEditable(item);
@@ -287,7 +297,7 @@ export async function queueAnalysis(
   const live = active.find((j) => j.status === "queued" || (j.locked_until ?? "") > nowIso);
   if (live) return { runId: live.run_id ?? "", jobId: live.id, alreadyRunning: true, item };
 
-  if (!opts.skipAllowanceCheck) await assertCanAnalyze(await getCompany(item.workspace_id), 1);
+  if (!opts.skipAllowanceCheck) await assertCanAnalyze(await getCompany(item.workspace_id), 1, { itemIds: [item.id], role: ctx.role });
 
   const runId = randomUUID();
   const staleBefore = new Date(Date.now() - staleAnalysisMs()).toISOString();
@@ -350,6 +360,25 @@ export async function queueAnalysis(
  * overwrite newer results. The item stays "analyzing" until pricing is done,
  * and always ends reviewable or in an explicit error state.
  */
+/**
+ * Take a queued analysis back without running it (e.g. the free items ran
+ * out while it waited). The item returns to where it was, with a message.
+ */
+export async function releaseQueuedRun(itemId: string, runId: string, message: string) {
+  const repo = await getRepo();
+  const item = await repo.getItem(itemId);
+  if (!item) return;
+  await repo.updateItemIfRun(itemId, runId, {
+    status: item.ai_draft ? "needs_review" : "draft",
+    ai_status: item.ai_draft ? "succeeded" : "idle",
+    ai_stage: null,
+    ai_error: message,
+    current_analysis_run_id: null,
+  });
+  await repo.updateAnalysisRun(runId, { status: "failed", error: message, error_code: "free_items_used", completed_at: new Date().toISOString() }).catch(() => undefined);
+  await log(item, "analysis_not_started", message, { run_id: runId });
+}
+
 export type RunOutcome = "succeeded" | "failed" | "retry" | "superseded";
 
 export async function runAnalysis(itemId: string, runId: string, opts: { canRetry?: (code: string) => boolean } = {}): Promise<RunOutcome> {

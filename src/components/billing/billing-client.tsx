@@ -112,8 +112,7 @@ export function BillingSimulator() {
       <div className="mt-3 flex flex-wrap gap-2">
         <Select aria-label="Simulated status" value={status} onChange={(e) => setStatus(e.target.value)} className="h-9 w-auto! text-sm">
           <option value="active">Active subscription</option>
-          <option value="trialing">Fresh trial</option>
-          <option value="trial_expired">Trial ended</option>
+          <option value="trialing">Free start (first 25 items)</option>
           <option value="past_due">Payment failed</option>
           <option value="canceled">Canceled</option>
         </Select>

@@ -9,7 +9,7 @@ async function signUp(page: Page, company: string) {
   await page.getByLabel("Your name").fill("Rae Real");
   await page.getByLabel("Work email").fill(`${company.replace(/\W+/g, "-").toLowerCase()}@real.test`);
   await page.getByLabel("Password").fill("real-company-password");
-  await page.getByRole("button", { name: "Start free trial" }).click();
+  await page.getByRole("button", { name: "Try 25 items free" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
 }
 
@@ -91,4 +91,18 @@ test("billing states that usage above 2,000 items is priced separately", async (
   await expect(page.getByTestId("overage-section")).toContainText(/Choose a plan|priced separately/);
   const res = await api(page, "POST", "/api/billing/overage", { allowed: true });
   expect(res.status).toBe(400); // trial: no automatic extra charges
+});
+
+test("free start on a small phone: offer, usage notice and billing fit the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await page.goto("/signup");
+  await expect(page.getByText("Your first 25 items are free.")).toBeVisible();
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await signUp(page, `Phone Co ${stamp}`);
+  await expect(page.getByTestId("free-usage")).toContainText("0 of 25 free items used");
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await page.goto("/billing");
+  await expect(page.getByTestId("usage-count")).toContainText("0 of 25 free items used");
+  expect(await overflow()).toBeLessThanOrEqual(0);
 });

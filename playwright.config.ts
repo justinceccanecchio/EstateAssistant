@@ -35,7 +35,6 @@ export default defineConfig({
       AI_PROVIDER: "mock",
       // Allow the non-secure session cookie over http://localhost under `next start`.
       E2E: "1",
-      E2E_TRIAL_ALLOWANCE: "4",
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",

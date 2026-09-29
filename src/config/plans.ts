@@ -21,18 +21,26 @@ export interface Plan {
   stripePriceEnv?: string;
 }
 
-export const TRIAL_DAYS = 14;
+/** One-time free allowance for every new company: distinct items successfully analyzed, never resets. */
+export const FREE_ITEMS = 25;
+export const FREE_OFFER = "Your first 25 items are free. Choose a plan to continue after that. No credit card required to get started.";
+export const FREE_CTA = "Try 25 items free";
+export const FREE_LIMIT_MESSAGE = "You’ve used your 25 free items. Choose a plan to continue.";
+/** How an item is counted, shown wherever usage appears. */
+export const ITEM_COUNT_NOTE = "An item counts once the AI has successfully read its photos. Several photos of one item are one item, and failed analyses don't count.";
 
 export const PLANS: Record<PlanId, Plan> = {
   trial: {
+    // Internal id kept as "trial" so existing companies and data keep working; shown as "Free start".
     id: "trial",
-    name: "Free trial",
+    name: "Free start",
     priceMonthly: 0,
     seats: 3,
-    itemsPerPeriod: 150,
-    concurrency: 2,
-    blurb: `${TRIAL_DAYS} days, no card required`,
-    features: ["Everything in Professional", "150 AI-analyzed items"],
+    itemsPerPeriod: FREE_ITEMS,
+    // One analysis at a time, so the 25-item limit is exact even under simultaneous requests.
+    concurrency: 1,
+    blurb: "Your first 25 items are free",
+    features: ["Everything in Professional", "25 AI-analyzed items, one time", "No credit card required"],
   },
   professional: {
     id: "professional",

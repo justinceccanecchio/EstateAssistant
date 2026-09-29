@@ -4,7 +4,8 @@ import { ExitDemoButton } from "@/components/layout/exit-demo";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { can, ROLE_LABELS } from "@/lib/auth/permissions";
-import { accessState } from "@/lib/billing/entitlements";
+import { FREE_LIMIT_MESSAGE } from "@/config/plans";
+import { accessState, freeItemUsage, isFreeStart } from "@/lib/billing/entitlements";
 import { activeAiProvider, isSupabaseConfigured } from "@/lib/env";
 import { companiesFor } from "@/lib/services/accounts";
 
@@ -15,6 +16,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ctx = await requirePageContext();
   const [company, companies] = await Promise.all([getCompany(ctx.workspaceId), companiesFor(ctx.userId!)]);
   const access = accessState(company);
+  const free = isFreeStart(company) && !company.is_demo ? await freeItemUsage(company.id) : null;
+  const isOwner = can(ctx.role, "billing");
 
   const nav: NavLink[] = [{ href: "/dashboard", label: "Sales" }];
   if (can(ctx.role, "members")) nav.push({ href: "/team", label: "Team" });
@@ -38,6 +41,29 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           "Ask your company's owner to update billing."
         )}
       </>
+    );
+  } else if (free && free.used >= free.limit) {
+    tone = "red";
+    notice = (
+      <span data-testid="free-limit-notice">
+        {isOwner ? FREE_LIMIT_MESSAGE : "You’ve used your 25 free items. Ask your company owner to choose a plan to continue."}{" "}
+        {isOwner ? (
+          <Link href="/billing#choose-plan" className="ml-1 inline-flex items-center rounded-md bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800">
+            Choose a plan
+          </Link>
+        ) : null}
+      </span>
+    );
+  } else if (free) {
+    notice = (
+      <span data-testid="free-usage">
+        {free.used} of {free.limit} free items used.{" "}
+        {isOwner ? (
+          <Link href="/billing" className="font-medium underline underline-offset-2">
+            Plans
+          </Link>
+        ) : null}
+      </span>
     );
   } else if (access.message) {
     notice = (

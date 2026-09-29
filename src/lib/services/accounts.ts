@@ -1,5 +1,4 @@
 import "server-only";
-import { TRIAL_DAYS } from "@/config/plans";
 import { DEFAULT_ASSUMPTIONS, DEFAULT_COMMISSION_PCT } from "@/config/estimates";
 import type { RequestContext } from "../auth/context";
 import { DEFAULT_WORKSPACE_ID } from "../auth/constants";
@@ -41,7 +40,7 @@ export function defaultCompanySettings(): Workspace["settings"] {
   return { commission_pct: DEFAULT_COMMISSION_PCT, default_fees: [], assumptions: DEFAULT_ASSUMPTIONS };
 }
 
-/** New company on a free trial, with the signer-up as owner. */
+/** New company on the free start (first 25 items free, no expiry), with the signer-up as owner. */
 export async function signUp(input: { company: string; name: string; email: string; password: string }) {
   const repo = await getRepo();
   const email = normalizeEmail(input.email);
@@ -57,7 +56,7 @@ export async function signUp(input: { company: string; name: string; email: stri
     name: input.company.trim(),
     plan: "trial",
     subscription_status: "trialing",
-    trial_ends_at: new Date(Date.now() + TRIAL_DAYS * 86_400_000).toISOString(),
+    trial_ends_at: null,
     settings: defaultCompanySettings(),
   });
   await repo.insertRow("memberships", { org_id: company.id, user_id: user.id, role: "owner" });

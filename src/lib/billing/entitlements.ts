@@ -1,32 +1,33 @@
 import "server-only";
-import { OVERAGE, PLANS, SEPARATE_PRICING_ABOVE, type Plan } from "@/config/plans";
+import { FREE_ITEMS, FREE_LIMIT_MESSAGE, OVERAGE, PLANS, SEPARATE_PRICING_ABOVE, type Plan } from "@/config/plans";
 import { getRepo } from "../db";
 import { ServiceError } from "../errors";
-import type { Workspace } from "../types";
+import type { Role, Workspace } from "../types";
 
 export function planFor(ws: Workspace): Plan {
   return PLANS[ws.plan] ?? PLANS.trial;
 }
 
+/** A company on the free start (first 25 items), not a paid or custom plan. */
+export const isFreeStart = (ws: Pick<Workspace, "plan" | "subscription_status">) => ws.plan === "trial" && ws.subscription_status === "trialing";
+
 export interface AccessState {
   writable: boolean;
-  /** Why the company is read-only (or a warning), in plain language. */
+  /** Why the company is read-only, in plain language. */
   message: string | null;
-  trialDaysLeft: number | null;
 }
 
-/** Trial and subscription state → can the company make changes? */
-export function accessState(ws: Workspace, now = Date.now()): AccessState {
-  if (ws.subscription_status === "active") return { writable: true, message: null, trialDaysLeft: null };
-  if (ws.subscription_status === "trialing") {
-    const end = ws.trial_ends_at ? new Date(ws.trial_ends_at).getTime() : 0;
-    const days = Math.ceil((end - now) / 86_400_000);
-    if (end > now) return { writable: true, message: days <= 3 ? `Your trial ends in ${days} day${days === 1 ? "" : "s"}.` : null, trialDaysLeft: days };
-    return { writable: false, message: "Your free trial has ended. Choose a plan to keep working — you can still view and export everything.", trialDaysLeft: 0 };
-  }
+/**
+ * Subscription state → can the company make changes? The free start never
+ * expires (its limit is items, enforced in assertCanAnalyze), so free
+ * companies stay writable; only a failed payment or a canceled subscription
+ * makes a company read-only.
+ */
+export function accessState(ws: Workspace): AccessState {
+  if (ws.subscription_status === "active" || ws.subscription_status === "trialing") return { writable: true, message: null };
   if (ws.subscription_status === "past_due")
-    return { writable: false, message: "Your last payment didn't go through. Update your card in Billing to keep working — you can still view and export.", trialDaysLeft: null };
-  return { writable: false, message: "Your subscription isn't active. Choose a plan to keep working — you can still view and export.", trialDaysLeft: null };
+    return { writable: false, message: "Your last payment didn't go through. Update your card in Billing to keep working — you can still view and export." };
+  return { writable: false, message: "Your subscription isn't active. Choose a plan to keep working — you can still view and export." };
 }
 
 export function assertWritable(ws: Workspace) {
@@ -44,24 +45,57 @@ export function billingPeriod(ws: Workspace, now = new Date()): { start: string;
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
+/**
+ * Free items used: DISTINCT items the AI has successfully analyzed, ever.
+ * Several photos of one item, re-analysis and repeated requests are the same
+ * item; failed runs record nothing; usage records are kept when items are
+ * deleted, so deleting never gives free items back. `pending` = items waiting
+ * in the queue that would use a new free item.
+ */
+export async function freeItemUsage(orgId: string) {
+  const repo = await getRepo();
+  const [events, jobs] = await Promise.all([
+    repo.selectRows("usage_events", { match: { org_id: orgId, kind: "item_analysis", billable: true } }),
+    repo.selectRows("analysis_jobs", { match: { org_id: orgId }, in: { field: "status", values: ["queued", "running"] } }),
+  ]);
+  const counted = new Set(events.map((e) => e.item_id).filter(Boolean) as string[]);
+  const pending = new Set(jobs.map((j) => j.item_id).filter((id) => !counted.has(id)));
+  return { counted, pending, used: counted.size, limit: FREE_ITEMS, remaining: Math.max(0, FREE_ITEMS - counted.size - pending.size) };
+}
+
 export interface Usage {
+  /** Free start: distinct items ever; paid plans: analyses this billing period. */
   analyzed: number;
   allowance: number;
   overage: number;
   overageCostUsd: number;
   aiCostUsd: number;
-  period: { start: string; end: string };
+  /** Null for the free start (a one-time allowance, no period). */
+  period: { start: string; end: string } | null;
   level: "ok" | "warning" | "exceeded";
+  free: boolean;
 }
 
 export async function usageFor(ws: Workspace): Promise<Usage> {
   const repo = await getRepo();
+  if (isFreeStart(ws)) {
+    const [{ counted }, events] = await Promise.all([freeItemUsage(ws.id), repo.selectRows("usage_events", { match: { org_id: ws.id } })]);
+    const analyzed = counted.size;
+    return {
+      analyzed,
+      allowance: FREE_ITEMS,
+      overage: 0,
+      overageCostUsd: 0,
+      aiCostUsd: Math.round(events.reduce((s, e) => s + (e.cost_usd ?? 0), 0) * 100) / 100,
+      period: null,
+      level: analyzed >= FREE_ITEMS ? "exceeded" : analyzed >= FREE_ITEMS * 0.8 ? "warning" : "ok",
+      free: true,
+    };
+  }
   const period = billingPeriod(ws);
   const events = await repo.selectRows("usage_events", { match: { org_id: ws.id }, gte: { field: "created_at", value: period.start }, lt: { field: "created_at", value: period.end } });
   const analyzed = events.filter((e) => e.billable).length;
-  // E2E_TRIAL_ALLOWANCE lets end-to-end tests hit the trial limit quickly; never set it in production.
-  const testTrial = ws.plan === "trial" ? Number(process.env.E2E_TRIAL_ALLOWANCE) : NaN;
-  const allowance = Number.isFinite(testTrial) && testTrial > 0 ? testTrial : planFor(ws).itemsPerPeriod;
+  const allowance = planFor(ws).itemsPerPeriod;
   const overage = Math.max(0, analyzed - allowance);
   return {
     analyzed,
@@ -71,12 +105,13 @@ export async function usageFor(ws: Workspace): Promise<Usage> {
     aiCostUsd: Math.round(events.reduce((s, e) => s + (e.cost_usd ?? 0), 0) * 100) / 100,
     period,
     level: analyzed >= allowance ? "exceeded" : analyzed >= allowance * 0.8 ? "warning" : "ok",
+    free: false,
   };
 }
 
 /**
- * What happens past the monthly allowance:
- * - "none": trial — choose a plan.
+ * What happens past a paid plan's monthly allowance:
+ * - "none": free start — choose a plan.
  * - "up_to_cap": Professional — an owner may allow extra items at the overage
  *   rate, up to SEPARATE_PRICING_ABOVE items a month in total.
  * - "separate": Business — above 2,000 a month is priced separately (no automatic charge).
@@ -94,13 +129,26 @@ export function overagePolicy(ws: Pick<Workspace, "plan" | "overage_allowed">): 
 
 export const SEPARATE_PRICING_MESSAGE = `Anything over ${SEPARATE_PRICING_ABOVE.toLocaleString()} items per month will be priced separately. Contact us for a custom quote — you can still price items manually.`;
 
+/** The free-items message, worded for owners (who can choose a plan) or the rest of the team. */
+export function freeLimitMessage(role?: Role) {
+  return role === "owner" || role === undefined ? FREE_LIMIT_MESSAGE : "You’ve used your 25 free items. Ask your company owner to choose a plan to continue.";
+}
+
 /**
- * Check before queueing new analyses. Already-queued work is never stopped
+ * Check before queueing analyses. Already-queued work is never stopped
  * mid-sale; this only blocks *new* requests past what the plan allows.
+ * `itemIds` (when known) lets the free start count only items that would use
+ * a NEW free item — re-analyzing a counted item, or one already waiting, is free.
  */
-export async function assertCanAnalyze(ws: Workspace, count: number) {
+export async function assertCanAnalyze(ws: Workspace, count: number, opts: { itemIds?: string[]; role?: Role } = {}) {
   assertWritable(ws);
-  if (ws.is_demo) return;
+  if (ws.is_demo) return; // the sample company never touches real allowances
+  if (isFreeStart(ws)) {
+    const free = await freeItemUsage(ws.id);
+    const fresh = opts.itemIds ? opts.itemIds.filter((id) => !free.counted.has(id) && !free.pending.has(id)).length : count;
+    if (free.counted.size + free.pending.size + fresh <= FREE_ITEMS) return;
+    throw new ServiceError(freeLimitMessage(opts.role), 402, { code: "free_items_used", used: free.counted.size, limit: FREE_ITEMS });
+  }
   const usage = await usageFor(ws);
   // Work already waiting in the queue counts too, so rapid or bulk requests can't overshoot.
   const repo = await getRepo();
@@ -112,14 +160,23 @@ export async function assertCanAnalyze(ws: Workspace, count: number) {
   if ((policy === "existing" || policy === "contract") && ws.overage_allowed) return;
   const left = Math.max(0, usage.allowance - usage.analyzed - pending);
   const message =
-    policy === "none"
-      ? `Your trial includes ${usage.allowance} analyzed items (${left} left). Choose a plan to analyze more — you can still price items manually.`
-      : policy === "up_to_cap" && total <= SEPARATE_PRICING_ABOVE
-        ? `This would go over your plan's ${usage.allowance} analyzed items this month (${left} left). An owner can allow extra items in Billing (${"$"}${OVERAGE.priceUsd} per ${OVERAGE.perItems}, up to ${SEPARATE_PRICING_ABOVE.toLocaleString()} a month in total), or you can price items manually.`
-        : policy === "contract"
-          ? `This would go over the ${usage.allowance.toLocaleString()} analyzed items in your agreement. Contact us to extend it — you can still price items manually.`
-          : SEPARATE_PRICING_MESSAGE;
+    policy === "up_to_cap" && total <= SEPARATE_PRICING_ABOVE
+      ? `This would go over your plan's ${usage.allowance} analyzed items this month (${left} left). An owner can allow extra items in Billing (${"$"}${OVERAGE.priceUsd} per ${OVERAGE.perItems}, up to ${SEPARATE_PRICING_ABOVE.toLocaleString()} a month in total), or you can price items manually.`
+      : policy === "contract"
+        ? `This would go over the ${usage.allowance.toLocaleString()} analyzed items in your agreement. Contact us to extend it — you can still price items manually.`
+        : SEPARATE_PRICING_MESSAGE;
   throw new ServiceError(message, 402);
+}
+
+/**
+ * Last check right before a queued analysis runs. The queue runs one
+ * free-start analysis at a time per company, so this is exact even when many
+ * requests arrive at once or several servers share the queue.
+ */
+export async function freeItemAvailableFor(ws: Workspace, itemId: string) {
+  if (ws.is_demo || !isFreeStart(ws)) return true;
+  const { counted } = await freeItemUsage(ws.id);
+  return counted.has(itemId) || counted.size < FREE_ITEMS;
 }
 
 export async function seatUsage(ws: Workspace) {

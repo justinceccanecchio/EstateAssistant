@@ -20,7 +20,13 @@ test("@responsive home: logo and name with exactly four centered options, no sal
 
 test("@responsive how it works: the steps, no calculator, and the simple pricing statement", async ({ page }) => {
   await page.goto("/demo");
-  for (const step of ["Import", "AI drafts", "Bulk review", "Estimate", "Sale day", "Settle up"]) await expect(page.getByRole("link", { name: new RegExp(step) }).first()).toBeVisible();
+  const steps = page.getByRole("navigation", { name: "Steps" }).getByRole("link");
+  await expect(steps).toHaveText(["1. Import", "2. AI drafts", "3. Bulk review", "4. Estimate", "5. Settle up"]);
+  await expect(page.getByText("Five steps, shown below with sample screens.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sell on sale day from any phone" })).toHaveCount(0);
+  await expect(page.locator("#step-6")).toHaveCount(0);
+  await expect(page.getByText("Your first 25 items are free.").first()).toBeVisible();
+  await expect(page.getByText(/14 days|150 analyzed/)).toHaveCount(0);
   await expect(page.getByTestId("cost-calculator")).toHaveCount(0);
   await expect(page.getByText("What will it cost?")).toHaveCount(0);
   await expect(page.locator('a[href*="#cost"]')).toHaveCount(0);
@@ -38,6 +44,9 @@ test("pricing shows the plans; contact collects a demo request", async ({ page }
   await expect(plans).toContainText("Custom");
   await expect(page.getByTestId("pricing-statement")).toContainText("Anything over 2,000 items per month will be priced separately.");
   await expect(page.locator('a[href*="#cost"]')).toHaveCount(0);
+  await expect(page.getByTestId("free-offer")).toHaveText("Your first 25 items are free. Choose a plan to continue after that. No credit card required to get started.");
+  await expect(plans.getByRole("link", { name: "Try 25 items free" })).toHaveCount(2);
+  await expect(page.getByText(/14-day|14 days|150 AI-analyzed/)).toHaveCount(0);
 
   await page.goto("/contact");
   await page.getByLabel("Name").fill("Pat Lee");

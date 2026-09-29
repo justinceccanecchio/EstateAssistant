@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Search } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { DEFAULT_ASSUMPTIONS, DEFAULT_COMMISSION_PCT } from "@/config/estimates";
-import { PLANS, TRIAL_DAYS } from "@/config/plans";
+import { FREE_CTA, FREE_OFFER, PLANS } from "@/config/plans";
 import { ButtonLink } from "@/components/ui/button";
 import { computeEstimate, resolveAssumptions, type EstimateItem } from "@/lib/estimates";
 import { formatMoney } from "@/lib/format";
@@ -51,7 +51,7 @@ export default function DemoPage() {
       <section className="mx-auto w-full max-w-6xl px-4 pb-10 pt-14 sm:px-6">
         <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">See how it works</p>
         <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight text-stone-900 sm:text-5xl">From a house full of things to a settled sale</h1>
-        <p className="mt-4 max-w-2xl text-lg text-stone-600">Six steps, shown below with sample screens.</p>
+        <p className="mt-4 max-w-2xl text-lg text-stone-600">Five steps, shown below with sample screens.</p>
         <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-start">
           <ButtonLink href="/demo-company" size="lg">
             Explore the demo company
@@ -61,7 +61,7 @@ export default function DemoPage() {
           </ButtonLink>
         </div>
         <nav aria-label="Steps" className="mt-8 flex flex-wrap gap-2 text-sm">
-          {["Import", "AI drafts", "Bulk review", "Estimate", "Sale day", "Settle up"].map((s, i) => (
+          {["Import", "AI drafts", "Bulk review", "Estimate", "Settle up"].map((s, i) => (
             <a key={s} href={`#step-${i + 1}`} className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-stone-700 hover:border-brand-500">
               {i + 1}. {s}
             </a>
@@ -166,27 +166,7 @@ export default function DemoPage() {
         </Screen>
       </Step>
 
-      <Step n={5} title="Sell on sale day from any phone" text="Type the tag number or search, mark it sold at the day's discount, take cash or card, sell part of a set, or put something on hold. Everyone's sales add up live.">
-        <div className="mx-auto w-64 rounded-[2rem] border-8 border-stone-800 bg-white p-3 shadow-xl">
-          <div className="flex items-center gap-2 rounded-lg border border-stone-300 px-2 py-1.5 text-sm text-stone-500">
-            <Search className="size-4" aria-hidden /> 0042
-          </div>
-          <Img name="lamp-1" className="mt-3 aspect-[4/3] w-full rounded-lg" />
-          <p className="mt-2 text-sm font-semibold text-stone-900">#0042 Brass table lamp</p>
-          <p className="text-xs text-stone-500">Tag $45 · Day 2 · 25% off</p>
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-stone-900">$33.75</p>
-          <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-            <span className="rounded-lg bg-stone-100 py-2 text-center">Cash</span>
-            <span className="rounded-lg bg-brand-600 py-2 text-center text-white">Card</span>
-          </div>
-          <span className="mt-2 flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 py-2.5 text-sm font-semibold text-white">
-            <CheckCircle2 className="size-4" aria-hidden /> Mark sold
-          </span>
-          <p className="mt-3 text-center text-[11px] text-stone-500">Today: 184 sold · $6,420</p>
-        </div>
-      </Step>
-
-      <Step n={6} flip title="Clear the leftovers and settle up" text="Group what didn't sell into bulk lots, a buyout, donations or consignment. The settlement report shows every sale, discounts, your commission, fees and the client's check—ready to print or export.">
+      <Step n={5} title="Clear the leftovers and settle up" text="Group what didn't sell into bulk lots, a buyout, donations or consignment. The settlement report shows every sale, discounts, your commission, fees and the client's check—ready to print or export.">
         <Screen label="Settlement · Birchwood Lane">
           <dl className="space-y-1.5 text-sm">
             {[
@@ -221,7 +201,7 @@ export default function DemoPage() {
           .
         </p>
         <p className="mt-2 max-w-2xl text-sm text-stone-500">
-          An item counts each time the AI reads its photos (re-analyzing counts again). Pricing by hand, estimates, selling and settlement are never metered.{" "}
+          An item counts once the AI has successfully read its photos (several photos of one item are one item). Pricing by hand, estimates, selling and settlement are never metered.{" "}
           <Link href="/pricing" className="text-brand-700 hover:underline">
             Plan details
           </Link>
@@ -232,11 +212,11 @@ export default function DemoPage() {
         <div className="flex flex-col items-start gap-4 rounded-2xl bg-brand-600 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
           <div>
             <h2 className="text-2xl font-semibold text-white">Ready to try it on a real house?</h2>
-            <p className="mt-1 text-brand-50">{TRIAL_DAYS} days free, {PLANS.trial.itemsPerPeriod} analyzed items, no card.</p>
+            <p className="mt-1 text-brand-50">{FREE_OFFER}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <ButtonLink href="/signup" size="lg" variant="secondary">
-              Start free trial
+              {FREE_CTA}
             </ButtonLink>
             <ButtonLink href="/contact" size="lg" variant="ghost" className="text-white hover:bg-white/10">
               Book a demo

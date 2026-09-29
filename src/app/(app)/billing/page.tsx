@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import Link from "next/link";
-import { OVERAGE, PLANS, SEPARATE_PRICING_ABOVE } from "@/config/plans";
+import { FREE_LIMIT_MESSAGE, FREE_OFFER, ITEM_COUNT_NOTE, OVERAGE, PLANS, SEPARATE_PRICING_ABOVE } from "@/config/plans";
 import { BillingSimulator, ChoosePlanButton, OverageToggle, PortalButton } from "@/components/billing/billing-client";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
@@ -14,7 +14,7 @@ export const metadata = { title: "Billing" };
 
 const STATUS: Record<string, { label: string; tone: "green" | "amber" | "red" | "blue" }> = {
   active: { label: "Active", tone: "green" },
-  trialing: { label: "Free trial", tone: "blue" },
+  trialing: { label: "Free start", tone: "blue" },
   past_due: { label: "Payment failed", tone: "red" },
   canceled: { label: "Canceled", tone: "red" },
 };
@@ -35,27 +35,40 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Billing</h1>
-        <p className="mt-1 text-sm text-stone-600">Your plan, usage this period, and payment.</p>
+        <p className="mt-1 text-sm text-stone-600">Your plan, usage, and payment.</p>
       </div>
       {sp.checkout === "success" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Thanks! Your subscription is being confirmed—this page updates within a minute.</p> : null}
       {sp.simulated ? <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">Local mode: plan changed without payment (simulated).</p> : null}
       {!access.writable || access.message ? <p className={`rounded-lg px-3 py-2 text-sm ${access.writable ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-900"}`}>{access.message}</p> : null}
 
       <Card>
-        <CardHeader title={<span className="flex items-center gap-2">{plan.name} <Badge tone={status.tone}>{access.trialDaysLeft != null && access.trialDaysLeft > 0 ? `Trial · ${access.trialDaysLeft} days left` : status.label}</Badge></span>} description={plan.blurb} action={company.stripe_customer_id && stripeOn ? <PortalButton /> : null} />
+        <CardHeader title={<span className="flex items-center gap-2">{plan.name} <Badge tone={status.tone}>{status.label}</Badge></span>} description={plan.blurb} action={company.stripe_customer_id && stripeOn ? <PortalButton /> : null} />
         <div className="grid gap-6 p-4 sm:grid-cols-2 sm:p-5">
           <div>
-            <p className="text-sm font-medium text-stone-700">AI-analyzed items this period</p>
+            <p className="text-sm font-medium text-stone-700">{usage.free ? "Free items" : "AI-analyzed items this period"}</p>
             <p className="mt-1 text-2xl font-semibold tabular-nums" data-testid="usage-count">
-              {usage.analyzed.toLocaleString()} <span className="text-base font-normal text-stone-500">of {usage.allowance.toLocaleString()}</span>
+              {usage.free ? (
+                <>
+                  {Math.min(usage.analyzed, usage.allowance)} of {usage.allowance} <span className="text-base font-normal text-stone-500">free items used</span>
+                </>
+              ) : (
+                <>
+                  {usage.analyzed.toLocaleString()} <span className="text-base font-normal text-stone-500">of {usage.allowance.toLocaleString()}</span>
+                </>
+              )}
             </p>
             <div className="mt-2 h-2.5 rounded-full bg-stone-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Allowance used">
               <div className={`h-full rounded-full ${usage.level === "exceeded" ? "bg-red-500" : usage.level === "warning" ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${pct}%` }} />
             </div>
             <p className="mt-1 text-xs text-stone-500">
-              Resets {new Date(usage.period.end).toLocaleDateString()}.
+              {usage.period ? `Resets ${new Date(usage.period.end).toLocaleDateString()}.` : "One time — doesn't reset."}
               {usage.overage ? ` ${usage.overage.toLocaleString()} over the allowance.` : ""}
             </p>
+            {usage.free && usage.analyzed >= usage.allowance ? (
+              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900" role="status" data-testid="free-used">
+                {FREE_LIMIT_MESSAGE}
+              </p>
+            ) : null}
           </div>
           <div>
             <p className="text-sm font-medium text-stone-700">Team members</p>
@@ -91,13 +104,13 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
               </Link>
             </p>
           ) : (
-            <p className="text-stone-600">Choose a plan to analyze more than your trial includes. Pricing items by hand is always unlimited.</p>
+            <p className="text-stone-600">{FREE_OFFER} Everything you&apos;ve made stays available to view, edit, print and export.</p>
           )}
-          <p className="mt-3 text-xs text-stone-500">An item counts each time the AI reads its photos (re-analyzing counts again). Pricing by hand, estimates, selling and settlement are never metered.</p>
+          <p className="mt-3 text-xs text-stone-500">{ITEM_COUNT_NOTE} {usage.free ? "" : "On paid plans, re-analyzing an item counts again. "}Pricing by hand, estimates, selling and settlement are never metered.</p>
         </div>
       </Card>
 
-      <section aria-labelledby="plans-title">
+      <section aria-labelledby="plans-title" id="choose-plan" className="scroll-mt-20">
         <h2 id="plans-title" className="text-lg font-semibold text-stone-900">
           Plans
         </h2>

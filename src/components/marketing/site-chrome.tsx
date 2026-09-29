@@ -33,8 +33,8 @@ export function SiteHeader({ signedIn = false }: { signedIn?: boolean }) {
                 Sign in
               </Link>
               <ButtonLink href="/signup" size="sm" className="px-2.5 sm:px-3">
-                <span className="sm:hidden">Free trial</span>
-                <span className="hidden sm:inline">Start free trial</span>
+                <span className="sm:hidden">Try free</span>
+                <span className="hidden sm:inline">Try 25 items free</span>
               </ButtonLink>
             </>
           )}
@@ -58,7 +58,7 @@ export function SiteFooter() {
           <Link href="/contact" className="hover:text-stone-900">Book a demo</Link>
           <Link href="/demo-company" className="hover:text-stone-900">Demo company</Link>
           <Link href="/signin" className="hover:text-stone-900">Sign in</Link>
-          <Link href="/signup" className="hover:text-stone-900">Start free trial</Link>
+          <Link href="/signup" className="hover:text-stone-900">Try 25 items free</Link>
         </nav>
       </div>
     </footer>

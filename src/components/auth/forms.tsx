@@ -59,7 +59,7 @@ export function SignUpForm() {
       </Field>
       <FormError error={error} />
       <Button type="submit" className="w-full" loading={busy}>
-        Start free trial
+        Try 25 items free
       </Button>
     </form>
   );
