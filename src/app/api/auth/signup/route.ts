@@ -7,7 +7,8 @@ import { checkRateLimit, sendVerificationEmail, signUp } from "@/lib/services/ac
 export const POST = (req: Request) =>
   handle(async () => {
     const input = SignUpSchema.parse(await readJson(req));
-    checkRateLimit(`signup:${req.headers.get("x-forwarded-for") ?? "local"}`, 10, 60 * 60_000);
+    // Anti-abuse: sign-ups per hour from one address (raised only for the automated test server).
+    checkRateLimit(`signup:${req.headers.get("x-forwarded-for") ?? "local"}`, Number(process.env.SIGNUP_LIMIT_PER_HOUR) || 10, 60 * 60_000);
     const { user, company } = await signUp(input);
     await startSession(user.id, company.id);
     // Confirm the address when email can be delivered (a failure here never blocks sign-up).

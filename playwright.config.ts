@@ -42,6 +42,8 @@ export default defineConfig({
       ENABLE_DEMO_COMPANY: "true",
       // Test email transport: messages go to the local test data file (counted as delivered).
       EMAIL_TRANSPORT: "outbox",
+      // The suite creates many accounts from one address; real servers keep the default of 10/hour.
+      SIGNUP_LIMIT_PER_HOUR: "1000",
       PLATFORM_ADMIN_EMAILS: E2E_ADMIN_EMAILS,
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
