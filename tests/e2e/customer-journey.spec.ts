@@ -54,7 +54,8 @@ test("new visitor → sign up → project → upload → analyze → review → 
   // Three photos taken together: two of the lamp, one of the drill.
   await page.getByTestId("import-input").setInputFiles([photo("lamp-front.jpg", 0), photo("lamp-label.jpg", 1), photo("drill.jpg", 2)]);
   await expect(page.getByTestId("import-summary")).toHaveText("3 photos → 1 items");
-  await page.getByRole("button", { name: "Start a new item at drill.jpg" }).click();
+  // Photos taken in the same instant are ordered by name, so split at whichever comes second.
+  await page.getByRole("button", { name: /Start a new item at/ }).first().click();
   await expect(page.getByTestId("import-summary")).toHaveText("3 photos → 2 items");
   await page.getByTestId("import-start").click();
   await expect(page.getByTestId("import-progress")).toHaveText("3 of 3 photos · 2 of 2 items");
@@ -137,7 +138,8 @@ test("a failed photo upload keeps the rest and retries on its own", async ({ pag
     return route.continue();
   });
   await page.getByTestId("import-input").setInputFiles([photo("good.jpg", 0), photo("bad.jpg", 1)]);
-  await page.getByRole("button", { name: "Start a new item at bad.jpg" }).click();
+  // Photos taken in the same instant are ordered by name, so split at whichever comes second.
+  await page.getByRole("button", { name: /Start a new item at/ }).first().click();
   await page.getByTestId("import-start").click();
   const failures = page.getByTestId("upload-failures");
   await expect(failures).toContainText("1 item needs another try", { timeout: 30_000 });
@@ -154,7 +156,8 @@ test("a failed analysis can be retried without re-running finished items", async
   const saleId = await newProject(page, "AI failure");
   expect((await api(page, "POST", "/api/settings", { simulate_ai_failures: 1 })).status).toBe(200);
   await page.getByTestId("import-input").setInputFiles([photo("a.jpg", 0), photo("b.jpg", 1)]);
-  await page.getByRole("button", { name: "Start a new item at b.jpg" }).click();
+  // Photos taken in the same instant are ordered by name, so split at whichever comes second.
+  await page.getByRole("button", { name: /Start a new item at/ }).first().click();
   await page.getByTestId("import-start").click();
   await page.getByRole("button", { name: "Analyze 2 items" }).click();
   await waitUntilAnalyzed(page, saleId, 2);

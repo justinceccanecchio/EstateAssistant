@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityEntry, AnalysisRun, Comparable, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { NotFoundError, PhotoLimitError, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables } from "./repository";
+import { NotFoundError, PhotoLimitError, type AdminDataset, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables } from "./repository";
 import type { AnalysisJob } from "../types";
 
 /**
@@ -239,6 +239,20 @@ export class SupabaseRepository implements Repository {
   getPhoto(photoId: string) {
     if (!isUuid(photoId)) return Promise.resolve(null);
     return this.maybe<ItemPhoto>(this.client.from("item_photos").select("*").eq("id", photoId).maybeSingle(), "photo");
+  }
+  async adminDataset(opts: { activityLimit?: number } = {}) {
+    const [workspaces, sales, items, analysisRuns, pricingRuns, activity] = await Promise.all([
+      this.many<Workspace>(this.client.from("workspaces").select("*"), "admin workspaces"),
+      this.many<Sale>(this.client.from("sales").select("*"), "admin sales"),
+      this.many<Item>(this.client.from("items").select("*"), "admin items"),
+      this.many<AdminDataset["analysisRuns"][number]>(
+        this.client.from("ai_analysis_runs").select("id,item_id,operation,provider,model,prompt_version,status,error,error_code,latency_ms,input_tokens,output_tokens,estimated_cost_usd,started_at,completed_at"),
+        "admin analysis runs",
+      ),
+      this.many<AdminDataset["pricingRuns"][number]>(this.client.from("pricing_runs").select("id,item_id,provider,status,estimated_cost_usd,created_at"), "admin pricing runs"),
+      this.many<ActivityEntry>(this.client.from("activity_log").select("*").order("created_at", { ascending: false }).limit(opts.activityLimit ?? 500), "admin activity"),
+    ]);
+    return { workspaces, sales, items, analysisRuns, pricingRuns, activity };
   }
   async addPhotosBulk(photos: Parameters<Repository["addPhotosBulk"]>[0]) {
     const out: ItemPhoto[] = [];

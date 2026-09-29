@@ -55,3 +55,24 @@ export async function signInDemo(page: Page, role: "owner" | "pricer" | "staff" 
   const res = await page.request.post("/api/auth/demo", { data: { role } });
   expect(res.ok(), await res.text()).toBeTruthy();
 }
+
+/** Newest link emailed to an address. The test server stores email in its local data file (EMAIL_TRANSPORT=outbox). */
+export async function emailedLink(to: string, contains: string): Promise<string> {
+  const { readFileSync } = await import("node:fs");
+  const file = path.join(process.cwd(), ".data-e2e", "db.json");
+  let link: string | undefined;
+  await expect
+    .poll(
+      () => {
+        try {
+          const db = JSON.parse(readFileSync(file, "utf8")) as { email_outbox?: { to: string; link: string; created_at: string }[] };
+          link = (db.email_outbox ?? []).filter((m) => m.to === to && m.link.includes(contains)).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0]?.link;
+        } catch {}
+        return Boolean(link);
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  const url = new URL(link!);
+  return url.pathname + url.search;
+}

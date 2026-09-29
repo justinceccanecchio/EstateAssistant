@@ -2,6 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Override with E2E_PORT if something else is already using this port.
 const PORT = Number(process.env.E2E_PORT) || 3217;
+// Approved admin addresses for the test server. Real addresses can be supplied at run time
+// (E2E_ADMIN_EMAILS) so they never need to be committed; placeholders otherwise.
+export const E2E_ADMIN_EMAILS = process.env.E2E_ADMIN_EMAILS || "admin-one@admins.test,admin-two@admins.test,admin-three@admins.test";
 
 /**
  * E2E tests run against a production build with the deterministic mock AI
@@ -37,6 +40,9 @@ export default defineConfig({
       E2E: "1",
       // The sample company and its one-click sign-in exist only for development and tests.
       ENABLE_DEMO_COMPANY: "true",
+      // Test email transport: messages go to the local test data file (counted as delivered).
+      EMAIL_TRANSPORT: "outbox",
+      PLATFORM_ADMIN_EMAILS: E2E_ADMIN_EMAILS,
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",

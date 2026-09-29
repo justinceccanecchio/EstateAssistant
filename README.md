@@ -23,6 +23,7 @@ A service for estate-sale businesses: **Start a project → upload photos → re
 - [AI configuration](#ai-configuration)
 - [Comparable pricing: what works and what doesn't](#comparable-pricing)
 - [Plans, limits and billing](#plans-limits-and-billing)
+- [Platform admin dashboard](#platform-admin-dashboard)
 - [Accounts and data isolation](#accounts-and-data-isolation)
 - [Testing](#testing)
 - [Deploying to Vercel](#deploying-to-vercel)
@@ -56,6 +57,7 @@ Open http://localhost:3000 (or double-click `Open EstateAssistant.command`). Cho
 | `npm test` | Unit + integration tests (Vitest) |
 | `npm run test:e2e` | End-to-end tests (Playwright; builds the app, uses mock AI) |
 | `npm run db:seed` | Seed the sample company (development/testing only) |
+| `npm run admin -- list \| grant EMAIL \| revoke EMAIL` | Manage platform-admin access (audited) |
 | `npm run demo:images` | Regenerate demo illustrations in `public/demo` |
 
 First-time Playwright setup: `npx playwright install chromium`.
@@ -91,7 +93,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 | `/` | Logo and name with four options: How it works, Pricing, Book a demo, Demo company |
 | `/demo`, `/pricing`, `/contact`, `/demo-company` | Illustrated walkthrough, plans, demo requests, entry to the separate sample company |
 | `/signup`, `/signin`, `/magic`, `/invite/[token]` | Company sign-up (first 25 items free), password or magic-link sign-in, accept an invite |
-| `/team`, `/billing`, `/admin` | Members and invites; plan, usage and checkout; internal projected-revenue-vs-AI-cost view (platform admins; not payments received) |
+| `/team`, `/admin` | Members and invites; the private platform-admin dashboard (verified platform admins only) |
 | `/sales/[saleId]/import` | Bulk photo import (time grouping, merge/split, resilient uploads) and CSV import |
 | `/sales/[saleId]/estimate`, `/estimate/report` | Sale estimate with editable assumptions and walkthrough guesses; client report (print/PDF) |
 | `/sales/[saleId]/sell` | Phone-first sale-day selling: tag lookup, mark sold, holds, voids, live totals |
@@ -300,6 +302,23 @@ Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 7
 - Payment failed or subscription canceled → the company is **read-only** (HTTP 402 on writes, red banner); viewing and exports still work.
 - With `STRIPE_*` set: Checkout creates the subscription, `/api/billing/webhook` (signature-verified) keeps plan, status and period in sync, overage units are reported to a Stripe meter. Without Stripe in local demo mode, choosing a plan is simulated and a billing simulator switches states.
 - Background analysis: requests enqueue durable jobs; `after()` drains the queue right away and `GET /api/queue/tick` (Vercel Cron every minute, `vercel.json`) picks up anything left, including jobs whose worker died (lease expiry). Per-company concurrency comes from the plan.
+
+## Platform admin dashboard
+
+`/admin` is EstateAssistant's private operating dashboard: overview, businesses (with detail), users, projects (read-only support view with photos), AI usage and reliability, customer-recorded sales, and access and audit. It shows **real customer records only**: demo companies, sample users and projects, and offline test or fixture analyses are excluded. Platform revenue shows "Not tracked yet" because payment tracking isn't enabled. Customer-recorded sales are the customers' own transactions, not EstateAssistant revenue. Every support view of a project or business, and every access change, is written to the audit log. Support views are read-only: there's no impersonation or data editing.
+
+**Who gets in.** Platform-admin access is separate from customer roles (company owners and admins never get it). It needs both:
+1. an approved email, granted in **Admin → Access & audit**, by `npm run admin -- grant EMAIL`, or listed in `PLATFORM_ADMIN_EMAILS`; and
+2. a **confirmed** address: the person clicked a confirmation link that was actually emailed to them. Typing an approved address into sign-up is not enough, and links shown on screen in local mode don't count.
+
+Access is re-checked on every request, so it takes effect as soon as the email is confirmed. An approved person who hasn't confirmed sees a "Send confirmation email" notice. Anyone else gets "Not found" for every `/admin` page and `/api/admin` endpoint.
+
+**Grant / revoke.**
+- In the dashboard: **Admin → Access & audit** → *Grant admin access*, or *Revoke* next to a name.
+- From the server: `npm run admin -- grant EMAIL`, `npm run admin -- revoke EMAIL`, `npm run admin -- list`.
+- A revoke ends access on the person's next page load, including sessions that are already signed in. It overrides `PLATFORM_ADMIN_EMAILS`. Admins can't revoke themselves.
+
+**Required setup:** email delivery (`RESEND_API_KEY`, `EMAIL_FROM` with a verified sending domain). Without it nobody can confirm an address, so grants stay **pending**. `EMAIL_TRANSPORT=outbox` stores messages in the local data file instead of sending them. It exists for automated tests only and is refused when Supabase is configured.
 
 ## Accounts and data isolation
 

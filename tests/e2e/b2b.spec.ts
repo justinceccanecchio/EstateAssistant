@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { api, fixtures, signInDemo, trackConsoleErrors } from "./helpers";
+import { api, emailedLink, fixtures, signInDemo, trackConsoleErrors } from "./helpers";
 
 const stamp = Date.now();
 const owner = { company: `Acme Estates ${stamp}`, name: "Olivia Owner", email: `owner-${stamp}@acme.test`, password: "correct-horse-battery" };
@@ -34,12 +34,12 @@ test("company flow: signup → trial → invite → bulk import → analyze → 
   await page.getByLabel("Email", { exact: true }).fill(staffEmail);
   await page.getByLabel("Role", { exact: true }).selectOption("staff");
   await page.getByRole("button", { name: "Send invite" }).click();
-  const inviteLink = await page.getByTestId("invite-link").getByRole("link").getAttribute("href");
-  expect(inviteLink).toContain("/invite/");
+  await expect(page.getByText("Invite created")).toBeVisible();
+  const inviteLink = await emailedLink(staffEmail, "/invite/"); // the invite is emailed (test outbox)
 
   const phone = await browser.newContext({ ...devices["Pixel 7"] });
   const staff = await phone.newPage();
-  await staff.goto(new URL(inviteLink!).pathname);
+  await staff.goto(inviteLink);
   await staff.getByLabel("Your name").fill("Sam Staff");
   await staff.getByLabel("Choose a password").fill("another-long-password");
   await staff.getByRole("button", { name: "Join the team" }).click();

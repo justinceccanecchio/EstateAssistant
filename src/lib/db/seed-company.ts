@@ -206,7 +206,7 @@ export async function seedDemoCompany(repo: Repository) {
     let [user] = await repo.selectRows("users", { match: { email: u.email }, limit: 1 });
     if (!user) {
       // Demo users have random passwords: they sign in with the demo button (local demo mode only).
-      user = await repo.insertRow("users", { email: u.email, name: u.name, password_hash: await hashPassword(newToken()), is_platform_admin: u.role === "owner", last_login_at: null });
+      user = await repo.insertRow("users", { email: u.email, name: u.name, password_hash: await hashPassword(newToken()), is_platform_admin: false, email_verified_at: null, last_login_at: null });
       await repo.insertRow("memberships", { org_id: DEFAULT_WORKSPACE_ID, user_id: user.id, role: u.role });
       created = true;
     }

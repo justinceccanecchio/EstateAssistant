@@ -6,8 +6,8 @@ import { hashPassword, hashToken, newToken, verifyPassword } from "../auth/crypt
 import { ROLE_LABELS } from "../auth/permissions";
 import { planFor, seatUsage } from "../billing/entitlements";
 import { getRepo } from "../db";
-import { sendLinkEmail, type EmailResult } from "../email";
-import { env, isDemoMode } from "../env";
+import { canDeliverEmail, sendLinkEmail, type EmailResult } from "../email";
+import { isDemoMode } from "../env";
 import { ServiceError } from "../errors";
 import type { Membership, Role, User, Workspace } from "../types";
 
@@ -24,10 +24,6 @@ export function checkRateLimit(key: string, max = 8, windowMs = 10 * 60_000) {
   }
   entry.count += 1;
   if (entry.count > max) throw new ServiceError("Too many attempts. Wait a few minutes and try again.", 429);
-}
-
-function isAdminEmail(email: string) {
-  return env.platformAdminEmails.includes(email);
 }
 
 export async function getUserByEmail(email: string): Promise<User | null> {
@@ -49,7 +45,8 @@ export async function signUp(input: { company: string; name: string; email: stri
     email,
     name: input.name.trim(),
     password_hash: await hashPassword(input.password),
-    is_platform_admin: isAdminEmail(email),
+    is_platform_admin: false, // legacy flag, never used for access (see lib/admin/access.ts)
+    email_verified_at: null,
     last_login_at: null,
   });
   const company = await repo.createWorkspace({
@@ -82,7 +79,7 @@ export async function requestMagicLink(email: string, origin: string): Promise<E
   const user = await getUserByEmail(email);
   if (!user) return { delivered: false, known: false };
   const token = newToken();
-  await repo.insertRow("login_tokens", { user_id: user.id, token_hash: hashToken(token), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), used_at: null });
+  const row = await repo.insertRow("login_tokens", { user_id: user.id, token_hash: hashToken(token), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), used_at: null, purpose: "login", email_delivered: false });
   const result = await sendLinkEmail({
     to: user.email,
     subject: "Your EstateAssistant sign-in link",
@@ -90,17 +87,52 @@ export async function requestMagicLink(email: string, origin: string): Promise<E
     action: "Sign in",
     link: `${origin}/magic?token=${token}`,
   });
+  // Only a link that really went to the inbox proves the person owns the address.
+  if (result.delivered) await repo.updateRow("login_tokens", row.id, { email_delivered: true });
   return { ...result, known: true };
 }
 
 export async function consumeMagicLink(token: string): Promise<{ user: User; orgId: string }> {
   const repo = await getRepo();
   const [row] = await repo.selectRows("login_tokens", { match: { token_hash: hashToken(token) }, limit: 1 });
-  if (!row || row.used_at || row.expires_at < new Date().toISOString()) throw new ServiceError("This sign-in link has expired or was already used. Request a new one.", 400);
+  if (!row || (row.purpose ?? "login") !== "login" || row.used_at || row.expires_at < new Date().toISOString()) throw new ServiceError("This sign-in link has expired or was already used. Request a new one.", 400);
+  await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
+  let user = await repo.getRow("users", row.user_id);
+  if (!user) throw new ServiceError("Account not found.", 400);
+  if (row.email_delivered && !user.email_verified_at) user = await repo.updateRow("users", user.id, { email_verified_at: new Date().toISOString() });
+  return { user, orgId: await defaultOrgFor(user.id) };
+}
+
+/* ------------------------- Email verification ------------------------- */
+
+export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email isn't set up on this server yet, so addresses can't be verified. An administrator needs to add an email provider (RESEND_API_KEY).";
+
+/** Email a one-time link that confirms this user owns their address (24 hours). */
+export async function sendVerificationEmail(user: Pick<User, "id" | "email">, origin: string, reason: "account" | "admin" = "account") {
+  if (!canDeliverEmail()) throw new ServiceError(EMAIL_NOT_CONFIGURED_MESSAGE, 503);
+  const repo = await getRepo();
+  const token = newToken();
+  const row = await repo.insertRow("login_tokens", { user_id: user.id, token_hash: hashToken(token), expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(), used_at: null, purpose: "verify_email", email_delivered: false });
+  const result = await sendLinkEmail({
+    to: user.email,
+    subject: reason === "admin" ? "Confirm your email to turn on EstateAssistant admin access" : "Confirm your EstateAssistant email address",
+    intro: reason === "admin" ? "Confirm this email address to turn on your EstateAssistant admin access. The link works once and expires in 24 hours." : "Confirm this email address for your EstateAssistant account. The link works once and expires in 24 hours.",
+    action: "Confirm my email",
+    link: `${origin}/verify-email?token=${token}`,
+  });
+  if (result.delivered) await repo.updateRow("login_tokens", row.id, { email_delivered: true });
+  return { delivered: result.delivered };
+}
+
+export async function consumeEmailVerification(token: string): Promise<User> {
+  const repo = await getRepo();
+  const [row] = await repo.selectRows("login_tokens", { match: { token_hash: hashToken(token) }, limit: 1 });
+  if (!row || row.purpose !== "verify_email" || row.used_at || row.expires_at < new Date().toISOString()) throw new ServiceError("This link has expired or was already used. Send yourself a new one.", 400);
+  if (!row.email_delivered) throw new ServiceError("This link can't confirm your email. Send yourself a new one.", 400);
   await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
   const user = await repo.getRow("users", row.user_id);
   if (!user) throw new ServiceError("Account not found.", 400);
-  return { user, orgId: await defaultOrgFor(user.id) };
+  return user.email_verified_at ? user : repo.updateRow("users", user.id, { email_verified_at: new Date().toISOString() });
 }
 
 /* ----------------------------- Team ----------------------------- */
@@ -187,7 +219,8 @@ export async function acceptInvite(token: string, as: { userId: string } | { nam
       email: invite.email,
       name: as.name.trim(),
       password_hash: await hashPassword(as.password),
-      is_platform_admin: isAdminEmail(invite.email),
+      is_platform_admin: false,
+      email_verified_at: null,
       last_login_at: null,
     });
   }

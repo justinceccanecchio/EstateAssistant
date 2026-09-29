@@ -92,10 +92,54 @@ export interface User {
   name: string;
   /** scrypt hash; null for accounts that have only used magic links. */
   password_hash: string | null;
-  /** Platform operator (internal admin view). */
+  /**
+   * Legacy flag from an earlier version. NOT used for access: platform-admin
+   * access comes only from an approved grant plus a verified email.
+   */
   is_platform_admin: boolean;
+  /** When the user proved they own this email (a link actually delivered by email). */
+  email_verified_at?: string | null;
   created_at: string;
   last_login_at: string | null;
+}
+
+/**
+ * Platform-admin access for one email address. "pending" = approved, waiting
+ * for that address to be verified; access needs a verified email AND a
+ * non-revoked grant, checked on every request.
+ */
+export interface PlatformAdmin {
+  id: string;
+  email: string;
+  user_id: string | null;
+  status: "pending" | "active" | "revoked";
+  granted_by: string | null;
+  granted_at: string;
+  activated_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  created_at: string;
+}
+
+/** Who did what in the admin dashboard (support views of customer data, access changes). */
+export interface AdminAuditEntry {
+  id: string;
+  admin_user_id: string | null;
+  admin_email: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+/** Development/test email transport: messages are stored here instead of sent. */
+export interface EmailOutboxEntry {
+  id: string;
+  to: string;
+  subject: string;
+  link: string;
+  created_at: string;
 }
 
 export interface Membership {
@@ -133,6 +177,10 @@ export interface LoginToken {
   token_hash: string;
   expires_at: string;
   used_at: string | null;
+  /** "login" (magic link) or "verify_email". Missing = login (older rows). */
+  purpose?: "login" | "verify_email";
+  /** True only when the link was actually sent by email — the only proof of owning the address. */
+  email_delivered?: boolean;
   created_at: string;
 }
 

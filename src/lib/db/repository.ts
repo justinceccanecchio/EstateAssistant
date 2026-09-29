@@ -1,5 +1,8 @@
 import type {
   ActivityEntry,
+  AdminAuditEntry,
+  EmailOutboxEntry,
+  PlatformAdmin,
   AnalysisJob,
   AnalysisRun,
   BulkLot,
@@ -43,6 +46,9 @@ export interface Tables {
   import_photos: ImportPhoto;
   rough_entries: RoughEntry;
   demo_requests: DemoRequest;
+  platform_admins: PlatformAdmin;
+  admin_audit: AdminAuditEntry;
+  email_outbox: EmailOutboxEntry;
 }
 export type TableName = keyof Tables;
 export type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string };
@@ -80,6 +86,20 @@ export type NewPhoto = Omit<ItemPhoto, "id" | "created_at" | "position" | "clien
 export type NewComparable = Omit<Comparable, "id" | "created_at" | "ref_number">;
 
 export class PhotoLimitError extends Error {}
+
+/**
+ * Everything the platform-admin dashboard reads across companies. Only
+ * lib/admin/* may call adminDataset(), and only behind requirePlatformAdmin:
+ * normal customer code always reads through company-scoped methods.
+ */
+export interface AdminDataset {
+  workspaces: Workspace[];
+  sales: Sale[];
+  items: Item[];
+  analysisRuns: Omit<AnalysisRun, "output" | "input_summary">[];
+  pricingRuns: Pick<PricingRun, "id" | "item_id" | "provider" | "status" | "estimated_cost_usd" | "created_at">[];
+  activity: ActivityEntry[];
+}
 
 /**
  * Persistence boundary. Two implementations exist: Supabase (production)
@@ -177,6 +197,9 @@ export interface Repository {
   listActivity(filter: { saleId?: string; itemId?: string; limit?: number }): Promise<ActivityEntry[]>;
 
   insertExport(rec: Omit<ExportRecord, "id" | "created_at">): Promise<void>;
+
+  /** Platform-admin only (see AdminDataset). */
+  adminDataset(opts?: { activityLimit?: number }): Promise<AdminDataset>;
 }
 
 export function defaultItemFields(input: NewItem, itemNumber: number, id: string, now: string): Item {

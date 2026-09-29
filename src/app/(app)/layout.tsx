@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { AppFooter, AppHeader, type NavLink } from "@/components/layout/app-header";
+import { SendVerificationButton } from "@/components/auth/verify-email";
 import { ExitDemoButton } from "@/components/layout/exit-demo";
+import { isApprovedAdminEmail } from "@/lib/admin/access";
+import { canDeliverEmail } from "@/lib/email";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { can, ROLE_LABELS } from "@/lib/auth/permissions";
@@ -19,6 +22,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Free-item notices only exist when billing is on (it is suspended for this release).
   const free = billingEnabled() && isFreeStart(company) && !company.is_demo ? await freeItemUsage(company.id) : null;
   const isOwner = can(ctx.role, "billing");
+  // An approved administrator who hasn't confirmed their email yet: access stays off until they do.
+  const adminPending = !ctx.isPlatformAdmin && !ctx.emailVerified && ctx.email ? await isApprovedAdminEmail(ctx.email) : false;
 
   const nav: NavLink[] = [{ href: "/dashboard", label: "Projects" }];
   if (can(ctx.role, "members")) nav.push({ href: "/team", label: "Team" });
@@ -47,6 +52,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           "Ask your company's owner to update billing."
         )}
       </>
+    );
+  } else if (adminPending) {
+    notice = (
+      <span data-testid="admin-pending-notice">
+        Your EstateAssistant admin access turns on after you confirm your email.{" "}
+        {canDeliverEmail() ? <SendVerificationButton /> : "Email isn't set up on this server yet, so it can't be confirmed."}
+      </span>
     );
   } else if (free && free.used >= free.limit) {
     tone = "red";

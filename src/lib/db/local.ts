@@ -20,7 +20,7 @@ import {
 type TableData = { [K in TableName]: Tables[K][] };
 
 interface LocalData extends TableData {
-  version: 1 | 2 | 3 | 4;
+  version: 1 | 2 | 3 | 4 | 5;
   workspaces: Workspace[];
   sales: Sale[];
   items: Item[];
@@ -46,11 +46,14 @@ const TABLES: TableName[] = [
   "import_photos",
   "rough_entries",
   "demo_requests",
+  "platform_admins",
+  "admin_audit",
+  "email_outbox",
 ];
 
 function emptyData(): LocalData {
   return {
-    version: 4,
+    version: 5,
     users: [],
     memberships: [],
     sessions: [],
@@ -63,6 +66,9 @@ function emptyData(): LocalData {
     import_photos: [],
     rough_entries: [],
     demo_requests: [],
+    platform_admins: [],
+    admin_audit: [],
+    email_outbox: [],
     workspaces: [],
     sales: [],
     items: [],
@@ -549,6 +555,16 @@ export class LocalRepository implements Repository {
         .slice(0, filter.limit ?? 100),
     );
   }
+  adminDataset(opts: { activityLimit?: number } = {}) {
+    return this.query((d) => ({
+      workspaces: d.workspaces,
+      sales: d.sales,
+      items: d.items,
+      analysisRuns: d.ai_analysis_runs.map(({ output: _o, input_summary: _i, ...r }) => (void _o, void _i, r)),
+      pricingRuns: d.pricing_runs.map((r) => ({ id: r.id, item_id: r.item_id, provider: r.provider, status: r.status, estimated_cost_usd: r.estimated_cost_usd, created_at: r.created_at })),
+      activity: [...d.activity_log].sort(byDesc("created_at")).slice(0, opts.activityLimit ?? 500),
+    }));
+  }
   insertExport(rec: Parameters<Repository["insertExport"]>[0]) {
     return this.mutate((d) => {
       d.exports.push({ ...rec, id: randomUUID(), created_at: now() });
@@ -562,7 +578,14 @@ function byPosition(a: ItemPhoto, b: ItemPhoto) {
 
 /** Bring older data files up to the current shape without losing anything. */
 function upgrade(d: LocalData): LocalData {
-  if (d.version === 4) return d;
+  if (d.version === 5) return d;
+  if (d.version === 4) {
+    // v5: platform-admin grants, admin audit log, verified emails. Nothing existing changes.
+    for (const t of TABLES) (d as unknown as Record<string, unknown[]>)[t] ??= [];
+    for (const u of d.users) u.email_verified_at ??= null;
+    d.version = 5;
+    return d;
+  }
   if (d.version !== 2 && d.version !== 3) upgradeToV2(d);
   // v4: companies, accounts, selling, queue and estimate fields. Existing data is kept.
   for (const t of TABLES) (d as unknown as Record<string, unknown[]>)[t] ??= [];
@@ -582,7 +605,8 @@ function upgrade(d: LocalData): LocalData {
     x.editing_by ??= null;
     x.editing_at ??= null;
   }
-  d.version = 4;
+  for (const u of d.users ?? []) u.email_verified_at ??= null;
+  d.version = 5;
   return d;
 }
 

@@ -12,7 +12,22 @@ export interface EmailResult {
  * mode without a provider, the link is returned so the UI can show it
  * (clearly labeled) instead of silently dropping it.
  */
+/**
+ * Development/test transport: store messages in the local data file instead
+ * of sending them (EMAIL_TRANSPORT=outbox). Only allowed with local storage,
+ * never on a shared Supabase deployment.
+ */
+export const isOutboxTransport = () => process.env.EMAIL_TRANSPORT?.trim() === "outbox" && isDemoMode();
+
+/** Can this server deliver email (so an emailed link proves someone owns the address)? */
+export const canDeliverEmail = () => isEmailConfigured() || isOutboxTransport();
+
 export async function sendLinkEmail(opts: { to: string; subject: string; intro: string; link: string; action: string }): Promise<EmailResult> {
+  if (!isEmailConfigured() && isOutboxTransport()) {
+    const { getRepo } = await import("./db");
+    await (await getRepo()).insertRow("email_outbox", { to: opts.to, subject: opts.subject, link: opts.link });
+    return { delivered: true };
+  }
   if (!isEmailConfigured()) {
     if (isDemoMode()) {
       console.info(`[email:demo] ${opts.subject} → ${opts.to}: ${opts.link}`);

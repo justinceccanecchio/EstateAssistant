@@ -1,7 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { AuthError, getCompany, getRequestContext, requirePermission, type RequestContext } from "./auth/context";
+import { AuthError, getCompany, getRequestContext, getSessionContext, requirePermission, type RequestContext } from "./auth/context";
 import type { Permission } from "./auth/permissions";
 import { assertWritable } from "./billing/entitlements";
 import { NotFoundError } from "./db/repository";
@@ -53,6 +53,20 @@ export function route<P = Record<string, never>>(
       const ctx = await getRequestContext();
       requirePermission(ctx, opts.perm);
       if (opts.write) assertWritable(await getCompany(ctx.workspaceId));
+      return fn({ ctx, req, params: await routeCtx.params });
+    });
+}
+
+/**
+ * Platform-admin API route: anyone who isn't a verified platform admin gets
+ * 404 (not 403), so the endpoints don't reveal themselves. Customer roles
+ * never pass this check.
+ */
+export function adminRoute<P = Record<string, never>>(fn: (args: { ctx: RequestContext; req: Request; params: P }) => Promise<unknown>) {
+  return (req: Request, routeCtx: { params: Promise<P> }) =>
+    handle(async () => {
+      const ctx = await getSessionContext();
+      if (!ctx?.isPlatformAdmin) return NextResponse.json({ error: "Not found." }, { status: 404 });
       return fn({ ctx, req, params: await routeCtx.params });
     });
 }

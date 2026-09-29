@@ -1,10 +1,11 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { getRepo } from "../db";
 import type { Role, Workspace } from "../types";
 import { hashToken } from "./crypto";
+import { isPlatformAdminUser } from "../admin/access";
 import { can, type Permission } from "./permissions";
 import { SESSION_COOKIE } from "./constants";
 
@@ -19,6 +20,7 @@ export interface RequestContext {
   name?: string;
   sessionId?: string;
   isPlatformAdmin?: boolean;
+  emailVerified?: boolean;
 }
 
 export class AuthError extends Error {
@@ -49,7 +51,9 @@ export const getSessionContext = cache(async (): Promise<RequestContext | null> 
     email: user.email,
     name: user.name,
     sessionId: session.id,
-    isPlatformAdmin: user.is_platform_admin,
+    // Re-checked on every request, so revoked access ends even for open sessions.
+    isPlatformAdmin: await isPlatformAdminUser(user),
+    emailVerified: Boolean(user.email_verified_at),
   };
 });
 
@@ -78,3 +82,14 @@ export const getCompany = cache(async (workspaceId: string): Promise<Workspace> 
   if (!ws) throw new AuthError("Company not found.", 403);
   return ws;
 });
+
+/**
+ * Platform-admin pages: anyone who isn't a verified platform admin gets a
+ * plain "not found" (company owners and admins included).
+ */
+export async function requirePlatformAdmin(): Promise<RequestContext> {
+  const ctx = await getSessionContext();
+  if (!ctx) redirect("/signin?next=/admin");
+  if (!ctx.isPlatformAdmin) notFound();
+  return ctx;
+}
