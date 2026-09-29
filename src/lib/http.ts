@@ -20,7 +20,7 @@ export async function handle(fn: () => Promise<Response | unknown>): Promise<Res
       const field = issue?.path?.join(".");
       return NextResponse.json({ error: issue ? `${field ? `${field}: ` : ""}${issue.message}` : "Invalid input", issues: err.issues }, { status: 400 });
     }
-    if (err instanceof ServiceError) return NextResponse.json({ error: err.message }, { status: err.status });
+    if (err instanceof ServiceError) return NextResponse.json({ error: err.message, details: err.details }, { status: err.status });
     if (err instanceof UploadError) return NextResponse.json({ error: err.message }, { status: 400 });
     if (err instanceof NotFoundError) return NextResponse.json({ error: "Not found." }, { status: 404 });
     console.error("[api]", err);

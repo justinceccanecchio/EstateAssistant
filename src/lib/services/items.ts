@@ -3,26 +3,32 @@ import { randomUUID } from "node:crypto";
 import { AiError, getAiProvider } from "../ai";
 import { analysisToFields, AI_EDITABLE_FIELDS, normalizeAnalysis } from "../ai/normalize";
 import { ANALYSIS_PROMPT_VERSION, PRICING_PROMPT_VERSION } from "../ai/prompts";
+import { approvalChecks, blockingChecks, missingAcknowledgements } from "../approval";
 import type { RequestContext } from "../auth/context";
 import { configuredProviders } from "../comps";
 import { manualComparable } from "../comps/providers/manual";
 import { getRepo, getStorage } from "../db";
 import type { ItemPatch } from "../db/repository";
-import { formatMoney, itemNumber, saleLocation } from "../format";
-import { applyPricingGuardrails, evidenceWarnings, insufficientResult, rulesRecommendation, summarizeComparables } from "../pricing/engine";
+import { env } from "../env";
+import { formatMoney, itemNumber, saleLocation, sanitizeUrl } from "../format";
+import { currentFingerprint, isPricingStale, pricingInputs } from "../pricing/fingerprint";
+import { applyPricingGuardrails, evidenceSnapshot, evidenceWarnings, insufficientResult, rulesRecommendation, summarizeComparables } from "../pricing/engine";
 import type { ComparableInput, UpdateItemInput } from "../schemas";
-import { canTransition, isAnalysisInFlight, reviewStatusFor } from "../status";
-import type { Comparable, FieldSource, Item, ItemStatus, PricingOutput, Sale } from "../types";
-import { isDemoPath, loadImagesForAi } from "./photos";
+import { canTransition, reviewStatusFor } from "../status";
+import type { ApprovalRecord, Comparable, FieldSource, Item, ItemPhoto, ItemStatus, PricingOutput, Sale } from "../types";
+import { isDemoPath, loadImagesForAi, MAX_ANALYSIS_PHOTOS } from "./photos";
 
 export class ServiceError extends Error {
   constructor(
     message: string,
     public status = 400,
+    public details?: unknown,
   ) {
     super(message);
   }
 }
+
+export const APPROVED_LOCK_MESSAGE = "This item is approved. Reopen it to make changes.";
 
 /* ------------------------------------------------------------------ */
 /* Loading with ownership checks                                       */
@@ -40,6 +46,11 @@ export async function loadItem(ctx: RequestContext, itemId: string): Promise<Ite
   const item = await repo.getItem(itemId);
   if (!item || item.workspace_id !== ctx.workspaceId) throw new ServiceError("Item not found.", 404);
   return item;
+}
+
+/** Approved items are locked: content, photos and evidence change only after reopening. */
+function assertEditable(item: Item) {
+  if (item.status === "approved") throw new ServiceError(APPROVED_LOCK_MESSAGE, 409);
 }
 
 async function log(item: Pick<Item, "workspace_id" | "sale_id" | "id">, type: string, message: string, metadata: Record<string, unknown> = {}) {
@@ -63,6 +74,11 @@ async function setStatus(item: Item, to: ItemStatus, patch: ItemPatch = {}): Pro
   return repo.updateItem(item.id, { ...patch, status: to });
 }
 
+function normalizeValue(v: unknown) {
+  if (v === "" || v === undefined) return "null";
+  return JSON.stringify(v);
+}
+
 /* ------------------------------------------------------------------ */
 /* Create / edit                                                       */
 /* ------------------------------------------------------------------ */
@@ -70,7 +86,7 @@ async function setStatus(item: Item, to: ItemStatus, patch: ItemPatch = {}): Pro
 export async function createItem(
   ctx: RequestContext,
   saleId: string,
-  input: { client_request_id: string; quick_label?: string | null; operator_notes?: string | null; quantity?: number },
+  input: { client_request_id: string; quick_label?: string | null; operator_notes?: string | null; quantity?: number; location?: string | null },
 ) {
   const sale = await loadSale(ctx, saleId);
   const repo = await getRepo();
@@ -81,12 +97,29 @@ export async function createItem(
     quick_label: input.quick_label ?? null,
     operator_notes: input.operator_notes ?? null,
     quantity: input.quantity,
+    location: input.location ?? null,
   });
+  if (result.created && input.location && result.item.location !== input.location) {
+    result.item = await repo.updateItem(result.item.id, { location: input.location });
+  }
   if (result.created) await log(result.item, "item_created", `${label(result.item)} created`);
   return result;
 }
 
-const TRACKED_FIELDS = [...AI_EDITABLE_FIELDS, "functional_status", "operator_notes", "quick_label", "approved_price"] as const;
+/** Fields that stay editable on an approved item (they don't change what was approved). */
+const EDITABLE_WHEN_APPROVED = new Set(["operator_notes", "location"]);
+const TRACKED_FIELDS = [
+  ...AI_EDITABLE_FIELDS,
+  "functional_status",
+  "operator_notes",
+  "quick_label",
+  "location",
+  "missing_information",
+  "draft_price",
+  "approved_price",
+] as const;
+/** Changes that aren't content edits (don't count toward edit_count). */
+const UNCOUNTED = new Set(["draft_price", "location"]);
 
 /** Apply operator edits. Every change is recorded as a revision; AI drafts are never overwritten in history. */
 export async function updateItemFields(ctx: RequestContext, itemId: string, input: UpdateItemInput): Promise<Item> {
@@ -101,6 +134,7 @@ export async function updateItemFields(ctx: RequestContext, itemId: string, inpu
     const next = (input as Record<string, unknown>)[field];
     const prev = (item as unknown as Record<string, unknown>)[field];
     if (normalizeValue(next) === normalizeValue(prev)) continue;
+    if (item.status === "approved" && !EDITABLE_WHEN_APPROVED.has(field)) throw new ServiceError(APPROVED_LOCK_MESSAGE, 409);
     (patch as Record<string, unknown>)[field] = next === "" ? null : next;
     revisions.push({ field, old_value: prev ?? null, new_value: next ?? null });
     if ((AI_EDITABLE_FIELDS as readonly string[]).includes(field)) sources[field] = "operator";
@@ -108,36 +142,33 @@ export async function updateItemFields(ctx: RequestContext, itemId: string, inpu
   if (!revisions.length) return item;
 
   patch.field_sources = sources;
-  patch.edit_count = item.edit_count + revisions.length;
-  if (item.status === "approved" && "approved_price" in patch) {
-    patch.price_changed_by_operator = item.ai_price_at_approval != null && patch.approved_price !== item.ai_price_at_approval;
-  }
+  patch.edit_count = item.edit_count + revisions.filter((r) => !UNCOUNTED.has(r.field)).length;
   const updated = await repo.updateItem(item.id, patch);
-  await repo.insertRevisions(revisions.map((r) => ({ ...r, item_id: item.id, source: "operator" as const })));
-  for (const r of revisions) {
-    if (r.field === "approved_price") {
-      await log(item, "price_changed", `Approved price changed from ${formatMoney(r.old_value as number)} to ${formatMoney(r.new_value as number)}`);
-    }
+  await repo.insertRevisions(
+    revisions.filter((r) => r.field !== "draft_price").map((r) => ({ ...r, item_id: item.id, source: "operator" as const })),
+  );
+  const resolved = revisions.find((r) => r.field === "missing_information");
+  if (resolved) {
+    const before = (resolved.old_value as string[]) ?? [];
+    const after = (resolved.new_value as string[]) ?? [];
+    const done = before.filter((m) => !after.includes(m));
+    if (done.length) await log(item, "check_resolved", `Marked resolved: ${done.join("; ")}`);
   }
-  const other = revisions.filter((r) => r.field !== "approved_price");
-  if (other.length) await log(item, "item_edited", `Edited ${other.map((r) => r.field.replace("_", " ")).join(", ")}`);
+  const content = revisions.filter((r) => !["draft_price", "missing_information", "approved_price"].includes(r.field));
+  if (content.length) await log(item, "item_edited", `Edited ${content.map((r) => r.field.replace(/_/g, " ")).join(", ")}`);
   return updated;
 }
 
-function normalizeValue(v: unknown) {
-  if (v === "" || v === undefined) return "null";
-  return JSON.stringify(v);
-}
-
-/** Operator confirms the AI draft as-is, so fields no longer show "AI draft". */
+/** Operator confirms the AI wording as-is, so fields no longer show "AI draft". Optional — approval does this too. */
 export async function acceptDraft(ctx: RequestContext, itemId: string) {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   if (!item.ai_draft) throw new ServiceError("There is no AI draft to accept yet.");
   const repo = await getRepo();
   const sources = { ...item.field_sources };
   for (const f of AI_EDITABLE_FIELDS) if (sources[f] === "ai") sources[f] = "ai_accepted";
   const updated = await repo.updateItem(item.id, { field_sources: sources });
-  await log(item, "draft_accepted", "AI draft accepted");
+  await log(item, "draft_accepted", "AI wording accepted");
   return updated;
 }
 
@@ -146,8 +177,21 @@ export async function deleteItem(ctx: RequestContext, itemId: string) {
   const repo = await getRepo();
   const photos = await repo.listPhotos(item.id);
   await repo.deleteItem(item.id);
+  await removeStoredPhotos(photos);
+}
+
+async function removeStoredPhotos(photos: ItemPhoto[]) {
   const keys = photos.filter((p) => !isDemoPath(p.storage_path)).flatMap((p) => [p.storage_path, p.thumb_path].filter(Boolean) as string[]);
-  await getStorage().remove(keys).catch(() => undefined);
+  if (keys.length) await getStorage().remove(keys).catch((err) => console.error("photo cleanup failed", err));
+}
+
+/** Delete a sale and its stored photo files (database rows cascade in both backends). */
+export async function deleteSale(ctx: RequestContext, saleId: string) {
+  const sale = await loadSale(ctx, saleId);
+  const repo = await getRepo();
+  const photos = await repo.listSalePhotos(sale.id);
+  await repo.deleteSale(sale.id);
+  await removeStoredPhotos(photos);
 }
 
 /* ------------------------------------------------------------------ */
@@ -157,6 +201,7 @@ export async function deleteItem(ctx: RequestContext, itemId: string) {
 /** Reorder photos; the first photo is always the primary photo. */
 export async function reorderPhotos(ctx: RequestContext, itemId: string, input: { order?: string[]; primary_photo_id?: string }) {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
   const photos = await repo.listPhotos(item.id);
   let ids = photos.map((p) => p.id);
@@ -174,43 +219,75 @@ export async function reorderPhotos(ctx: RequestContext, itemId: string, input: 
 
 export async function removePhoto(ctx: RequestContext, itemId: string, photoId: string) {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
   const photo = await repo.getPhoto(photoId);
   if (!photo || photo.item_id !== item.id) throw new ServiceError("Photo not found.", 404);
   await repo.deletePhoto(photo.id);
-  if (!isDemoPath(photo.storage_path)) {
-    await getStorage()
-      .remove([photo.storage_path, photo.thumb_path].filter(Boolean) as string[])
-      .catch(() => undefined);
-  }
+  await removeStoredPhotos([photo]);
   const remaining = await repo.listPhotos(item.id);
   await repo.setPhotoPositions(item.id, remaining.map((p) => p.id));
-  await repo.updateItem(item.id, { primary_photo_id: remaining[0]?.id ?? null });
+  await repo.updateItem(item.id, {
+    primary_photo_id: remaining[0]?.id ?? null,
+    analysis_photo_ids: item.analysis_photo_ids ? item.analysis_photo_ids.filter((id) => id !== photo.id) : null,
+  });
   await log(item, "photo_deleted", "Photo removed");
+}
+
+/** Choose which photos the AI analyzes (up to the supported limit). */
+export async function setAnalysisPhotos(ctx: RequestContext, itemId: string, photoIds: string[]) {
+  const item = await loadItem(ctx, itemId);
+  assertEditable(item);
+  const repo = await getRepo();
+  const photos = await repo.listPhotos(item.id);
+  const valid = [...new Set(photoIds)].filter((id) => photos.some((p) => p.id === id));
+  if (!valid.length) throw new ServiceError("Choose at least one photo for analysis.");
+  if (valid.length > MAX_ANALYSIS_PHOTOS) throw new ServiceError(`Choose up to ${MAX_ANALYSIS_PHOTOS} photos for analysis.`);
+  return repo.updateItem(item.id, { analysis_photo_ids: valid });
+}
+
+/** The photos an analysis will use: the operator's selection (in photo order), else the first photos. */
+export function photosForAnalysis(item: Pick<Item, "analysis_photo_ids">, photos: ItemPhoto[]): ItemPhoto[] {
+  if (item.analysis_photo_ids?.length) {
+    const chosen = photos.filter((p) => item.analysis_photo_ids!.includes(p.id));
+    if (chosen.length) return chosen.slice(0, MAX_ANALYSIS_PHOTOS);
+  }
+  return photos.slice(0, MAX_ANALYSIS_PHOTOS);
 }
 
 /* ------------------------------------------------------------------ */
 /* AI analysis                                                         */
 /* ------------------------------------------------------------------ */
 
+export function staleAnalysisMs() {
+  return env.analysisStaleMs;
+}
+
 /**
- * Mark an item for analysis and create the run record. Idempotent: if an
- * analysis is already in flight, the existing run id is returned and no
- * second run starts. The caller schedules runAnalysis() after responding.
+ * Start (or retry) analysis. The claim is atomic in the repository, so two
+ * simultaneous requests can never start duplicate runs. If a run is already
+ * in flight, its id is returned. The caller schedules runAnalysis().
  */
 export async function queueAnalysis(ctx: RequestContext, itemId: string): Promise<{ runId: string; alreadyRunning: boolean; item: Item }> {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
-  if (isAnalysisInFlight(item) && item.current_analysis_run_id) {
-    return { runId: item.current_analysis_run_id, alreadyRunning: true, item };
-  }
   const photos = await repo.listPhotos(item.id);
   if (!photos.length) throw new ServiceError("Add at least one photo before analysis.");
-  if (item.status === "approved") throw new ServiceError("Reopen this approved item before re-analyzing it.", 409);
+  if (!canTransition(item.status, "analyzing")) throw new ServiceError("This item can't be analyzed right now.", 409);
 
-  const provider = getAiProvider();
   const runId = randomUUID();
   const startedAt = new Date().toISOString();
+  const staleBefore = new Date(Date.now() - staleAnalysisMs()).toISOString();
+  const claimed = await repo.claimAnalysisRun(item.id, runId, startedAt, staleBefore);
+  if (!claimed) {
+    const current = (await repo.getItem(item.id))!;
+    if (current.status === "approved") throw new ServiceError(APPROVED_LOCK_MESSAGE, 409);
+    return { runId: current.current_analysis_run_id ?? "", alreadyRunning: true, item: current };
+  }
+
+  const provider = getAiProvider();
+  const selected = photosForAnalysis(item, photos);
   await repo.insertAnalysisRun({
     id: runId,
     item_id: item.id,
@@ -219,7 +296,12 @@ export async function queueAnalysis(ctx: RequestContext, itemId: string): Promis
     model: provider.model,
     prompt_version: ANALYSIS_PROMPT_VERSION,
     status: "running",
-    input_summary: { photo_count: Math.min(photos.length, 8), photo_ids: photos.slice(0, 8).map((p) => p.id), quick_label: item.quick_label },
+    input_summary: {
+      photo_count: selected.length,
+      photo_ids: selected.map((p) => p.id),
+      total_photos: photos.length,
+      quick_label: item.quick_label,
+    },
     output: null,
     error: null,
     error_code: null,
@@ -230,26 +312,23 @@ export async function queueAnalysis(ctx: RequestContext, itemId: string): Promis
     started_at: startedAt,
     completed_at: null,
   });
-  const updated = await setStatus(item, "analyzing", {
-    ai_status: "queued",
-    ai_error: null,
-    current_analysis_run_id: runId,
-    analysis_started_at: startedAt,
-  });
-  return { runId, alreadyRunning: false, item: updated };
+  if (item.status === "error" || item.ai_status === "queued" || item.ai_status === "running") {
+    await log(claimed, "analysis_retried", "Analysis restarted");
+  }
+  return { runId, alreadyRunning: false, item: claimed };
 }
 
 /**
- * Execute an analysis run. Always ends with the item in a reviewable state
- * or an explicit error state — never silently dropped. A run that is no
- * longer the item's current run (superseded by a retry) is discarded.
+ * Execute an analysis run: read photos → (optional) find comparables →
+ * price. Every write is guarded by the run id, so a superseded run can't
+ * overwrite newer results. The item stays "analyzing" until pricing is done,
+ * and always ends reviewable or in an explicit error state.
  */
 export async function runAnalysis(itemId: string, runId: string): Promise<void> {
   const repo = await getRepo();
   const started = Date.now();
-  let item = await repo.getItem(itemId);
-  if (!item || item.current_analysis_run_id !== runId) return;
-  item = await repo.updateItem(item.id, { ai_status: "running" });
+  const item = await repo.updateItemIfRun(itemId, runId, { ai_status: "running", ai_stage: "reading_photos" });
+  if (!item) return;
 
   try {
     const workspace = await repo.getWorkspace(item.workspace_id);
@@ -259,13 +338,15 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
     }
 
     const photos = await repo.listPhotos(item.id);
-    const images = await loadImagesForAi(photos);
+    const selected = photosForAnalysis(item, photos);
+    const images = await loadImagesForAi(selected);
     if (!images.length) throw new AiError("no_photos");
 
     const provider = getAiProvider();
     const result = await provider.analyzeItem({
       images,
       hints: { quick_label: item.quick_label, operator_notes: item.operator_notes, quantity: item.quantity },
+      itemId: item.id,
     });
     let analysis;
     try {
@@ -290,7 +371,7 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
       if (normalizeValue(prev) !== normalizeValue(fields[f])) revisions.push({ field: f, old_value: prev ?? null, new_value: fields[f] ?? null });
     }
     const completedAt = new Date().toISOString();
-    const updated = await repo.updateItem(fresh.id, {
+    const updated = await repo.updateItemIfRun(fresh.id, runId, {
       ...patch,
       field_sources: sources,
       ai_draft: analysis,
@@ -302,13 +383,14 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
       field_basis: analysis.field_basis,
       specialist_review: analysis.special_review_recommended,
       specialist_review_reason: analysis.special_review_reason,
-      ai_status: "succeeded",
+      analyzed_photo_ids: selected.map((p) => p.id),
       ai_error: null,
       ai_completed_at: completedAt,
-      // Status stays "analyzing" until comparables + pricing below finish,
-      // so the UI never shows a half-finished draft as reviewable.
+      ai_stage: "finding_comparables",
+      // ai_status stays "running" and status stays "analyzing" until pricing finishes.
     });
-    await repo.insertRevisions(revisions.map((r) => ({ ...r, item_id: item!.id, source: "ai" as const })));
+    if (!updated) return; // superseded
+    await repo.insertRevisions(revisions.map((r) => ({ ...r, item_id: updated.id, source: "ai" as const })));
     await repo.updateAnalysisRun(runId, {
       status: "succeeded",
       output: analysis,
@@ -319,25 +401,28 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
       estimated_cost_usd: result.usage?.estimated_cost_usd ?? null,
       completed_at: completedAt,
     });
-    await log(updated, "analysis_completed", `AI analysis completed: "${analysis.title}"`, { run_id: runId, provider: provider.name });
+    await log(updated, "analysis_completed", `AI analysis completed: "${analysis.title}" (${selected.length} photo${selected.length === 1 ? "" : "s"})`, {
+      run_id: runId,
+      provider: provider.name,
+    });
 
-    // Continue the pipeline: external comparables (if configured), then pricing.
+    // Continue the pipeline — each stage re-checks that this run is still current.
     try {
-      await autoSearchComparables(updated).catch((err) => console.error("auto comps failed", err));
-      await generatePricing(updated.id, undefined, { finalizeAnalysis: true });
+      await autoSearchComparables(updated, runId).catch((err) => console.error("auto comps failed", err));
+      if (!(await repo.updateItemIfRun(updated.id, runId, { ai_stage: "pricing" }))) return;
+      await generatePricing(updated.id, undefined, { runId });
     } catch (err) {
       console.error("auto pricing failed", err);
     } finally {
-      // Guarantee the item never stays stuck in "analyzing".
+      // Never leave the item stuck in "analyzing" if pricing didn't finish it.
       const final = await repo.getItem(updated.id);
-      if (final && final.status === "analyzing" && final.current_analysis_run_id === runId) {
-        await repo.updateItem(final.id, { status: "needs_review" });
+      if (final && final.current_analysis_run_id === runId && final.status === "analyzing") {
+        await repo.updateItemIfRun(updated.id, runId, { status: "needs_review", ai_status: "succeeded", ai_stage: null });
       }
     }
   } catch (err) {
     const aiErr = err instanceof AiError ? err : new AiError("unknown", err instanceof Error ? err.message : String(err));
     console.error(`analysis failed for item ${itemId}:`, aiErr.code, aiErr.message);
-    const current = await repo.getItem(itemId);
     await repo
       .updateAnalysisRun(runId, {
         status: "failed",
@@ -347,10 +432,8 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
         completed_at: new Date().toISOString(),
       })
       .catch(() => undefined);
-    if (current && current.current_analysis_run_id === runId) {
-      await repo.updateItem(current.id, { status: "error", ai_status: "failed", ai_error: aiErr.userMessage });
-      await log(current, "analysis_failed", `AI analysis failed: ${aiErr.userMessage}`, { run_id: runId, code: aiErr.code });
-    }
+    const failed = await repo.updateItemIfRun(itemId, runId, { status: "error", ai_status: "failed", ai_stage: null, ai_error: aiErr.userMessage });
+    if (failed) await log(failed, "analysis_failed", `AI analysis failed: ${aiErr.userMessage}`, { run_id: runId, code: aiErr.code });
   }
 }
 
@@ -360,36 +443,55 @@ export async function runAnalysis(itemId: string, runId: string): Promise<void> 
 
 export async function addManualComparable(ctx: RequestContext, itemId: string, input: ComparableInput): Promise<Comparable> {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
   const [comp] = await repo.addComparables([{ ...manualComparable(input), item_id: item.id }]);
-  await log(item, "comparable_added", `Comparable added: ${input.source_name}, ${input.price_type} ${formatMoney(input.price)}`);
+  await log(item, "comparable_added", `Comparable C${comp.ref_number} added: ${input.source_name}, ${input.price_type} ${formatMoney(input.price)}`);
   return comp;
 }
 
+const MANUAL_ONLY_FIELDS = ["source_name", "title", "url", "shipping", "buyer_premium", "location", "sale_date", "condition"] as const;
+
 export async function updateComparable(ctx: RequestContext, itemId: string, compId: string, patch: Partial<Comparable>) {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
   const comps = await repo.listComparables(item.id);
   const comp = comps.find((c) => c.id === compId);
   if (!comp) throw new ServiceError("Comparable not found.", 404);
-  // A web-search lead with an unknown price type cannot be included until classified.
-  const nextType = patch.price_type ?? comp.price_type;
-  if (patch.included && nextType === "unknown") throw new ServiceError("Mark this comparable as an asking or sold price before using it.");
-  if (patch.included && (patch.price ?? comp.price) == null) throw new ServiceError("Enter the price before using this comparable.");
-  const updated = await repo.updateComparable(comp.id, patch);
-  if (patch.included !== undefined && patch.included !== comp.included) {
-    await log(item, "comparable_selection", `${patch.included ? "Included" : "Excluded"} comparable "${comp.title.slice(0, 60)}"`);
+  if (comp.source_type === "demo_fixture" && Object.keys(patch).some((k) => k !== "included")) {
+    throw new ServiceError("Demo comparables can only be selected or unselected.");
+  }
+  if (comp.source_type !== "manual" && MANUAL_ONLY_FIELDS.some((k) => k in patch)) {
+    throw new ServiceError("Only comparables you entered can be edited. Retrieved listings can be classified and selected.");
+  }
+  const clean: Partial<Comparable> = { ...patch };
+  if ("url" in clean) clean.url = sanitizeUrl(clean.url);
+  // A lead with an unknown price type cannot be selected until classified.
+  const nextType = clean.price_type ?? comp.price_type;
+  const nextPrice = clean.price ?? comp.price;
+  const nextIncluded = clean.included ?? comp.included;
+  if (nextIncluded && nextType === "unknown") throw new ServiceError("Mark this comparable as an asking or sold price before using it.");
+  if (nextIncluded && nextPrice == null) throw new ServiceError("Enter the price before using this comparable.");
+  const updated = await repo.updateComparable(comp.id, clean);
+  if (clean.included !== undefined && clean.included !== comp.included) {
+    await log(item, "comparable_selection", `${clean.included ? "Selected" : "Unselected"} C${comp.ref_number} "${comp.title.slice(0, 60)}"`);
+  } else if (Object.keys(clean).length) {
+    await log(item, "comparable_edited", `Edited comparable C${comp.ref_number}`);
   }
   return updated;
 }
 
 export async function deleteComparable(ctx: RequestContext, itemId: string, compId: string) {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   const repo = await getRepo();
   const comps = await repo.listComparables(item.id);
-  if (!comps.some((c) => c.id === compId)) throw new ServiceError("Comparable not found.", 404);
+  const comp = comps.find((c) => c.id === compId);
+  if (!comp) throw new ServiceError("Comparable not found.", 404);
+  if (comp.source_type === "demo_fixture") throw new ServiceError("Demo comparables can't be deleted; unselect them instead.");
   await repo.deleteComparable(compId);
-  await log(item, "comparable_removed", "Comparable removed");
+  await log(item, "comparable_removed", `Comparable C${comp.ref_number} removed`);
 }
 
 export interface CompSearchResult {
@@ -399,38 +501,43 @@ export interface CompSearchResult {
 
 export async function searchComparables(ctx: RequestContext, itemId: string, terms?: string[]): Promise<CompSearchResult> {
   const item = await loadItem(ctx, itemId);
+  assertEditable(item);
   return runComparableSearch(item, terms);
 }
 
-async function autoSearchComparables(item: Item) {
+async function autoSearchComparables(item: Item, runId: string) {
   if (!configuredProviders().length || !item.search_terms.length) return;
   const repo = await getRepo();
   const existing = await repo.listComparables(item.id);
   if (existing.some((c) => c.source_type !== "manual")) return; // already searched once
-  await runComparableSearch(item);
+  if (!(await repo.updateItemIfRun(item.id, runId, { ai_stage: "finding_comparables" }))) return;
+  await runComparableSearch(item, undefined, runId);
 }
 
-async function runComparableSearch(item: Item, terms?: string[]): Promise<CompSearchResult> {
+async function runComparableSearch(item: Item, terms?: string[], runId?: string): Promise<CompSearchResult> {
   const repo = await getRepo();
   const providers = configuredProviders();
   const searchTerms = (terms?.length ? terms : item.search_terms).filter(Boolean);
-  if (!searchTerms.length && item.title) searchTerms.push(item.title);
-  const existing = await repo.listComparables(item.id);
-  const seen = new Set(existing.map((c) => c.external_id ?? c.url).filter(Boolean));
+  if (!searchTerms.length && (item.title || item.quick_label)) searchTerms.push((item.title ?? item.quick_label)!);
   const result: CompSearchResult = { added: 0, providers: [] };
   for (const p of providers) {
     try {
       const found = await p.search({ terms: searchTerms, item, limit: 8 });
+      // Superseded pipeline runs must not add evidence.
+      if (runId && (await repo.getItem(item.id))?.current_analysis_run_id !== runId) return result;
+      const existing = await repo.listComparables(item.id);
+      const seen = new Set(existing.map((c) => c.external_id ?? c.url).filter(Boolean));
       const fresh = found.filter((c) => {
         const key = c.external_id ?? c.url;
         if (key && seen.has(key)) return false;
         if (key) seen.add(key);
         return true;
       });
-      const created = await repo.addComparables(fresh.map((c) => ({ ...c, item_id: item.id })));
+      // Retrieved listings are candidates: never used for pricing until the operator selects them.
+      const created = await repo.addComparables(fresh.map((c) => ({ ...c, item_id: item.id, included: false })));
       result.added += created.length;
       result.providers.push({ id: p.id, name: p.status().name, added: created.length, error: null });
-      if (created.length) await log(item, "comparables_found", `${created.length} comparable${created.length === 1 ? "" : "s"} found via ${p.status().name}`);
+      if (created.length) await log(item, "comparables_found", `${created.length} candidate listing${created.length === 1 ? "" : "s"} found via ${p.status().name}`);
     } catch (err) {
       result.providers.push({ id: p.id, name: p.status().name, added: 0, error: err instanceof Error ? err.message : "Search failed" });
     }
@@ -443,19 +550,25 @@ async function runComparableSearch(item: Item, terms?: string[]): Promise<CompSe
 /* ------------------------------------------------------------------ */
 
 /**
- * Produce a price recommendation from the item's comparables. With no
- * usable comparables this returns "insufficient" WITHOUT calling the AI,
- * so nothing can be invented. AI output always passes through guardrails;
- * if the AI fails, the rules engine result is used and labeled as such.
+ * Produce a price recommendation from the item's selected comparables.
+ * With no usable comparables this returns "insufficient" WITHOUT calling the
+ * AI. Every path (AI, rules, AI-failure fallback) passes through the same
+ * guardrails. The recommendation records a fingerprint of its inputs and a
+ * snapshot of its evidence, so later edits make it visibly outdated rather
+ * than silently rewriting its basis.
  */
 export async function generatePricing(
   itemId: string,
   ctx?: RequestContext,
-  opts: { finalizeAnalysis?: boolean } = {},
+  opts: { runId?: string } = {},
 ): Promise<{ item: Item; pricing: PricingOutput; provider: string }> {
   const repo = await getRepo();
   const item = ctx ? await loadItem(ctx, itemId) : await repo.getItem(itemId);
   if (!item) throw new ServiceError("Item not found.", 404);
+  if (!opts.runId) {
+    assertEditable(item);
+    if (item.status === "analyzing") throw new ServiceError("Wait for analysis to finish, then update the suggestion.", 409);
+  }
   const sale = await repo.getSale(item.workspace_id, item.sale_id);
   const comps = await repo.listComparables(item.id);
   const summary = summarizeComparables(comps);
@@ -483,11 +596,15 @@ export async function generatePricing(
       usage = result.usage;
     } catch (err) {
       aiFailure = err instanceof AiError ? err.userMessage : "AI pricing failed.";
-      pricing = rulesRecommendation(item, comps);
+      const { warnings: _w, ...rules } = rulesRecommendation(item, comps);
+      void _w;
+      pricing = applyPricingGuardrails(rules, item, comps);
       pricing.warnings.unshift("AI pricing was unavailable, so this range was calculated directly from your comparables.");
     }
   }
 
+  const inputs = pricingInputs(item, comps);
+  const fp = currentFingerprint(item, comps);
   const run = await repo.insertPricingRun({
     item_id: item.id,
     provider: providerName,
@@ -495,6 +612,8 @@ export async function generatePricing(
     prompt_version: PRICING_PROMPT_VERSION,
     status: "succeeded",
     comparable_ids: comps.map((c) => c.id),
+    input_fingerprint: fp,
+    evidence: evidenceSnapshot(comps, pricing),
     output: pricing,
     error: aiFailure,
     latency_ms: Date.now() - started,
@@ -503,6 +622,7 @@ export async function generatePricing(
     estimated_cost_usd: usage?.estimated_cost_usd ?? null,
   });
 
+  const specialist = item.specialist_review || pricing.specialist_review_recommended;
   const patch: ItemPatch = {
     suggested_low: pricing.suggested_low,
     suggested_high: pricing.suggested_high,
@@ -511,15 +631,24 @@ export async function generatePricing(
     pricing_rationale: pricing.rationale,
     pricing_warnings: pricing.warnings,
     latest_pricing_run_id: run.id,
-    specialist_review: item.specialist_review || pricing.specialist_review_recommended,
+    pricing_fingerprint: fp,
+    pricing_inputs: inputs,
+    specialist_review: specialist,
   };
   if (!item.specialist_review && pricing.specialist_review_recommended) {
     patch.specialist_review_reason = "Pricing review suggests value could vary more than comparables show.";
   }
-  if (item.status !== "approved" && (item.status !== "analyzing" || opts.finalizeAnalysis)) {
-    patch.status = reviewStatusFor({ specialist_review: patch.specialist_review!, suggested_tag_price: pricing.suggested_tag_price }, pricing.evidence_quality);
+  const nextStatus = reviewStatusFor({ specialist_review: specialist, suggested_tag_price: pricing.suggested_tag_price }, pricing.evidence_quality);
+  let updated: Item | null;
+  if (opts.runId) {
+    // Final pipeline step: finish the run and hand the item to the operator.
+    updated = await repo.updateItemIfRun(item.id, opts.runId, { ...patch, status: nextStatus, ai_status: "succeeded", ai_stage: null });
+    if (!updated) return { item, pricing, provider: providerName }; // superseded: discard
+  } else {
+    if (item.status !== "approved" && item.status !== "analyzing" && item.status !== "draft") patch.status = nextStatus;
+    if (item.status === "draft" && (item.title || item.ai_draft)) patch.status = nextStatus;
+    updated = await repo.updateItem(item.id, patch);
   }
-  const updated = await repo.updateItem(item.id, patch);
   if (item.suggested_tag_price !== pricing.suggested_tag_price) {
     await repo.insertRevisions([
       { item_id: item.id, field: "suggested_tag_price", old_value: item.suggested_tag_price, new_value: pricing.suggested_tag_price, source: "ai" },
@@ -540,23 +669,59 @@ export async function generatePricing(
 /* Approval                                                            */
 /* ------------------------------------------------------------------ */
 
-export async function approveItem(ctx: RequestContext, itemId: string, input: { approved_price: number; acknowledged_missing_info?: boolean }) {
+/**
+ * Approve using the shared policy in lib/approval.ts. Approving means the
+ * operator reviewed the visible description and set the final price: AI
+ * wording is accepted, and required acknowledgements are enforced here.
+ */
+export async function approveItem(ctx: RequestContext, itemId: string, input: { approved_price: number; acknowledged?: string[] }) {
   const item = await loadItem(ctx, itemId);
-  if (item.status === "analyzing") throw new ServiceError("Wait for analysis to finish before approving.", 409);
-  if (!item.title?.trim() && !item.quick_label?.trim()) throw new ServiceError("Give the item a title before approving.");
+  if (item.status === "approved") throw new ServiceError("This item is already approved.", 409);
   const repo = await getRepo();
+  const comps = await repo.listComparables(item.id);
+  const stale = isPricingStale(item, comps);
+  const acknowledged = input.acknowledged ?? [];
+  const checks = approvalChecks(item, { price: input.approved_price, pricingStale: stale });
+  const blocking = blockingChecks(checks);
+  if (blocking.length) throw new ServiceError(blocking.map((c) => c.label).join(" "), 409, { checks: blocking });
+  const missing = missingAcknowledgements(checks, acknowledged);
+  if (missing.length) {
+    throw new ServiceError(`Confirm before approving: ${missing.map((c) => c.label).join("; ")}.`, 422, { checks: missing });
+  }
+
+  const suggestionCurrent = item.suggested_tag_price != null && !stale;
   const aiPrice = item.suggested_tag_price;
   const changed = aiPrice != null ? input.approved_price !== aiPrice : null;
   const now = new Date().toISOString();
   const sources = { ...item.field_sources };
   for (const f of AI_EDITABLE_FIELDS) if (sources[f] === "ai") sources[f] = "ai_accepted";
+  const latestRun = item.latest_pricing_run_id ? (await repo.listPricingRuns(item.id)).find((r) => r.id === item.latest_pricing_run_id) : undefined;
+
+  const record: ApprovalRecord = {
+    approved_at: now,
+    price: input.approved_price,
+    price_basis: suggestionCurrent && input.approved_price === aiPrice ? "suggestion" : "operator",
+    suggestion_outdated: stale,
+    acknowledged: checks.filter((c) => c.kind === "ack").map((c) => c.id),
+    pricing_run_id: item.latest_pricing_run_id,
+    snapshot: {
+      title: item.title?.trim() ? item.title : item.quick_label,
+      description: item.description,
+      condition: item.condition,
+      functional_status: item.functional_status,
+      quantity: item.quantity,
+      used_comparable_ids: stale ? [] : (latestRun?.output?.relevant_comp_ids ?? []),
+    },
+  };
 
   const updated = await setStatus(item, "approved", {
     title: item.title?.trim() ? item.title : item.quick_label,
     approved_price: input.approved_price,
+    draft_price: null,
     approved_at: now,
     ai_price_at_approval: aiPrice,
     price_changed_by_operator: changed,
+    approval_record: record,
     field_sources: sources,
   });
   await repo.insertRevisions([
@@ -566,8 +731,9 @@ export async function approveItem(ctx: RequestContext, itemId: string, input: { 
   if (changed && aiPrice != null) {
     await log(item, "price_overridden", `Operator changed price from ${formatMoney(aiPrice)} to ${formatMoney(input.approved_price)}`);
   }
-  await log(item, "item_approved", `${label(updated)} approved at ${formatMoney(input.approved_price)}`, {
-    acknowledged_missing_info: input.acknowledged_missing_info ?? false,
+  const ackText = record.acknowledged.length ? ` · acknowledged: ${checks.filter((c) => c.kind === "ack").map((c) => c.label).join("; ")}` : "";
+  await log(item, "item_approved", `${label(updated)} approved at ${formatMoney(input.approved_price)} (${record.price_basis === "operator" ? "operator-set price" : "suggested price"})${ackText}`, {
+    approval: record,
   });
   return updated;
 }
@@ -576,8 +742,9 @@ export async function reopenItem(ctx: RequestContext, itemId: string) {
   const item = await loadItem(ctx, itemId);
   if (item.status !== "approved") return item;
   const repo = await getRepo();
-  const updated = await setStatus(item, "needs_review", { approved_at: null });
+  // The approval record stays as history; the approved price becomes the working draft.
+  const updated = await setStatus(item, "needs_review", { approved_at: null, draft_price: item.approved_price });
   await repo.insertRevisions([{ item_id: item.id, field: "status", old_value: "approved", new_value: "needs_review", source: "operator" }]);
-  await log(item, "item_reopened", `${label(item)} reopened for editing`);
+  await log(item, "item_reopened", `${label(item)} reopened for editing (was approved at ${formatMoney(item.approved_price)})`);
   return updated;
 }

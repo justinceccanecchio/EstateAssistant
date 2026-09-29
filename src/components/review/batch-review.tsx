@@ -2,107 +2,151 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Keyboard, PartyPopper, PencilLine, Sparkles } from "lucide-react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, History, Keyboard, Loader2, PartyPopper, PencilLine, Sparkles, Undo2 } from "lucide-react";
+import { ChecksList, useApproval } from "@/components/items/approval-panel";
+import { PhotoViewer } from "@/components/items/photo-viewer";
+import { useGuardedNavigation } from "@/components/navigation-guard";
 import { EvidenceMeter, StatusBadge } from "@/components/status-badge";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input, MoneyInput } from "@/components/ui/field";
+import { SaveIndicator } from "@/components/ui/save-indicator";
+import { StickyBar } from "@/components/ui/sticky-bar";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/client/api";
+import { useAutosave } from "@/lib/client/use-autosave";
 import { CONDITION_LABELS, formatMoney, formatRange, itemNumber } from "@/lib/format";
-import type { Item } from "@/lib/types";
+import { compRef } from "@/lib/pricing/engine";
+import type { EvidenceSnapshot, Item } from "@/lib/types";
 
-export type ReviewItem = Item & { photoUrls: string[] };
+export type ReviewItem = Item & { photoUrls: string[]; pricingStale: boolean; usedEvidence: EvidenceSnapshot[] };
 
-export function BatchReview({ saleId, initial }: { saleId: string; initial: ReviewItem[] }) {
+interface CardHandle {
+  flush: () => Promise<boolean>;
+  approve: () => Promise<boolean>;
+  focusPrice: () => void;
+}
+
+export function BatchReview({
+  saleId,
+  items,
+  analyzing,
+  initialItemId,
+}: {
+  saleId: string;
+  items: ReviewItem[];
+  analyzing: { id: string; item_number: number; label: string }[];
+  initialItemId: string | null;
+}) {
   const router = useRouter();
   const toast = useToast();
-  const [queue, setQueue] = useState(initial);
-  const [index, setIndex] = useState(0);
-  const [done, setDone] = useState<{ id: string; price: number }[]>([]);
-  const item = queue[index];
-  const [price, setPrice] = useState("");
-  const [title, setTitle] = useState("");
-  const [photo, setPhoto] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const priceRef = useRef<HTMLInputElement>(null);
+  const nav = useGuardedNavigation();
+  const [approvedHere, setApprovedHere] = useState<{ id: string; number: number; price: number }[]>([]);
+  const [lastApproved, setLastApproved] = useState<{ id: string; number: number; price: number } | null>(null);
+  const [currentId, setCurrentId] = useState<string | null>(initialItemId);
+  // Per-item edits made in this session (also autosaved), so skip/back never shows stale values.
+  const [edits, setEdits] = useState<Record<string, { title?: string; price?: string }>>({});
+  const card = useRef<CardHandle>(null);
 
-  // Reset the editable fields whenever the current item changes.
-  const [shownId, setShownId] = useState<string | null>(null);
-  if (item && shownId !== item.id) {
-    setShownId(item.id);
-    setPrice(item.suggested_tag_price != null ? String(item.suggested_tag_price) : "");
-    setTitle(item.title ?? item.quick_label ?? "");
-    setPhoto(0);
-  }
+  // The queue follows fresh server data; items approved here stay out even before the server catches up.
+  const approvedIds = new Set(approvedHere.map((a) => a.id));
+  const queue = items.filter((i) => !approvedIds.has(i.id));
+  const index = Math.max(0, queue.findIndex((i) => i.id === currentId));
+  const item = queue[index] ?? null;
 
-  const go = useCallback((delta: number) => setIndex((i) => Math.min(Math.max(i + delta, 0), Math.max(queue.length - 1, 0))), [queue.length]);
+  useEffect(() => {
+    if (!item) return;
+    // Keep the position in the URL so returning from full edit (or a refresh) resumes here.
+    const url = `/sales/${saleId}/review?item=${item.id}`;
+    if (window.location.pathname + window.location.search !== url) window.history.replaceState(null, "", url);
+  }, [item, saleId]);
 
-  const approve = useCallback(async () => {
-    if (!item || busy) return;
-    const value = Number(price);
-    if (price.trim() === "" || !Number.isFinite(value) || value < 0) {
-      toast("Enter a tag price first.", "error");
-      priceRef.current?.focus();
-      return;
-    }
-    if (item.status === "analyzing") {
-      toast("This item is still being analyzed.", "error");
-      return;
-    }
-    setBusy(true);
+  // Pick up finished analyses without leaving the page.
+  useEffect(() => {
+    if (!analyzing.length) return;
+    const t = setInterval(() => router.refresh(), 3000);
+    return () => clearInterval(t);
+  }, [analyzing.length, router]);
+
+  const go = useCallback(
+    async (delta: number) => {
+      if (!queue.length) return;
+      await card.current?.flush();
+      const next = queue[Math.min(Math.max(index + delta, 0), queue.length - 1)];
+      setCurrentId(next.id);
+    },
+    [queue, index],
+  );
+
+  const onApproved = useCallback(
+    (approved: Item) => {
+      const entry = { id: approved.id, number: approved.item_number, price: approved.approved_price ?? 0 };
+      setApprovedHere((a) => [...a, entry]);
+      setLastApproved(entry);
+      const rest = queue.filter((i) => i.id !== approved.id);
+      setCurrentId(rest[Math.min(index, rest.length - 1)]?.id ?? null);
+      router.refresh();
+    },
+    [queue, index, router],
+  );
+
+  async function undo() {
+    if (!lastApproved) return;
     try {
-      if (title.trim() && title.trim() !== (item.title ?? item.quick_label ?? "")) {
-        await api(`/api/items/${item.id}`, { method: "PATCH", json: { title: title.trim() } });
-      }
-      await api(`/api/items/${item.id}/approve`, { method: "POST", json: { approved_price: value } });
-      setDone((d) => [...d, { id: item.id, price: value }]);
-      setQueue((q) => q.filter((x) => x.id !== item.id));
-      setIndex((i) => Math.min(i, Math.max(queue.length - 2, 0)));
-      toast(`#${itemNumber(item.item_number)} approved at ${formatMoney(value)}`);
+      await api(`/api/items/${lastApproved.id}/reopen`, { method: "POST" });
+      setApprovedHere((a) => a.filter((x) => x.id !== lastApproved.id));
+      setCurrentId(lastApproved.id);
+      toast(`#${itemNumber(lastApproved.number)} reopened`);
+      setLastApproved(null);
       router.refresh();
     } catch (e) {
       toast((e as Error).message, "error");
-    } finally {
-      setBusy(false);
     }
-  }, [item, busy, price, title, toast, router, queue.length]);
+  }
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement;
-      const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (typing) {
-        if (e.key === "Enter" && target.id === "review-price") {
-          e.preventDefault();
-          void approve();
-        }
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) {
         if (e.key === "Escape") (target as HTMLInputElement).blur();
         return;
       }
-      if (e.key === "ArrowRight") go(1);
-      else if (e.key === "ArrowLeft") go(-1);
-      else if (e.key.toLowerCase() === "a") void approve();
-      else if (e.key.toLowerCase() === "e" && item) router.push(`/sales/${saleId}/items/${item.id}`);
+      if (target.closest("[role=dialog]")) return;
+      if (e.key === "ArrowRight") void go(1);
+      else if (e.key === "ArrowLeft") void go(-1);
+      else if (e.key.toLowerCase() === "a") void card.current?.approve();
+      else if (e.key.toLowerCase() === "e" && item) void nav.push(`/sales/${saleId}/items/${item.id}?from=review`);
       else if (e.key.toLowerCase() === "p") {
         e.preventDefault();
-        priceRef.current?.focus();
-        priceRef.current?.select();
+        card.current?.focusPrice();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [approve, go, item, router, saleId]);
+  }, [go, item, nav, saleId]);
+
+  const undoBanner = lastApproved ? (
+    <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 ring-1 ring-emerald-200" role="status" data-testid="approved-banner">
+      <span>
+        Approved #{itemNumber(lastApproved.number)} at {formatMoney(lastApproved.price)}.
+      </span>
+      <Button size="sm" variant="ghost" className="h-10 text-emerald-900" onClick={undo} icon={<Undo2 className="size-4" aria-hidden />}>
+        Undo
+      </Button>
+    </div>
+  ) : null;
 
   if (!item) {
     return (
-      <div className="mt-6">
+      <div className="mt-6 space-y-4">
+        {undoBanner}
+        {analyzing.length ? <AnalyzingList analyzing={analyzing} saleId={saleId} /> : null}
         <EmptyState
-          icon={done.length ? <PartyPopper className="size-6" aria-hidden /> : <CheckCircle2 className="size-6" aria-hidden />}
-          title={done.length ? `${done.length} item${done.length === 1 ? "" : "s"} approved` : "Nothing waiting for review"}
+          icon={approvedHere.length ? <PartyPopper className="size-6" aria-hidden /> : <CheckCircle2 className="size-6" aria-hidden />}
+          title={approvedHere.length ? `${approvedHere.length} item${approvedHere.length === 1 ? "" : "s"} approved` : analyzing.length ? "Waiting for analysis" : "Nothing waiting for review"}
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <ButtonLink href={`/sales/${saleId}/tags`}>Print tags</ButtonLink>
@@ -112,146 +156,297 @@ export function BatchReview({ saleId, initial }: { saleId: string; initial: Revi
             </div>
           }
         >
-          {done.length ? `Total approved in this session: ${formatMoney(done.reduce((s, d) => s + d.price, 0))}.` : "Every item in this sale is approved."}
+          {approvedHere.length
+            ? `Approved in this session: ${formatMoney(approvedHere.reduce((s, d) => s + d.price, 0))}.`
+            : analyzing.length
+              ? "Items still being analyzed will appear here automatically."
+              : "Every item in this sale is approved."}
         </EmptyState>
       </div>
     );
   }
 
-  const photos = item.photoUrls;
   return (
-    <div className="mt-5 pb-28 sm:pb-0">
-      <div className="mb-3 flex items-center justify-between gap-3 text-sm">
-        <span className="text-stone-600">
+    <div className="mt-5 pb-44 sm:pb-0">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <span className="text-stone-600" data-testid="review-progress">
           <span className="font-semibold tabular-nums text-stone-900">{index + 1}</span> of {queue.length} to review
-          {done.length ? <span className="ml-2 text-emerald-700">· {done.length} approved</span> : null}
+          {analyzing.length ? <span className="ml-2 text-sky-800">· {analyzing.length} analyzing</span> : null}
+          {approvedHere.length ? <span className="ml-2 text-emerald-700">· {approvedHere.length} approved</span> : null}
         </span>
         <span className="hidden items-center gap-1.5 text-xs text-stone-500 md:flex">
-          <Keyboard className="size-4" aria-hidden /> <Kbd>A</Kbd> approve <Kbd>←</Kbd>
-          <Kbd>→</Kbd> move <Kbd>P</Kbd> price <Kbd>E</Kbd> edit
+          <Keyboard className="size-4" aria-hidden /> <Kbd>A</Kbd> approve &amp; next <Kbd>←</Kbd>
+          <Kbd>→</Kbd> move <Kbd>P</Kbd> price <Kbd>E</Kbd> full edit
         </span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-stone-200" aria-hidden>
-        <div className="h-full bg-brand-600 transition-all" style={{ width: `${(done.length / (done.length + queue.length)) * 100}%` }} />
+        <div className="h-full bg-brand-600 transition-all" style={{ width: `${(approvedHere.length / (approvedHere.length + queue.length)) * 100}%` }} />
       </div>
+      <div className="mt-3 space-y-2">{undoBanner}</div>
 
-      <Card className="mt-4 overflow-hidden">
-        <div className="grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-          <div className="bg-stone-100">
-            {photos.length ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={photos[photo]} alt={`${item.title ?? "Item"} photo ${photo + 1}`} className="aspect-[4/3] w-full object-contain md:aspect-auto md:h-[min(60vh,520px)]" />
-            ) : (
-              <div className="grid aspect-[4/3] place-items-center text-sm text-stone-500">No photos</div>
-            )}
-            {photos.length > 1 ? (
-              <div className="flex gap-1.5 overflow-x-auto p-2">
-                {photos.map((u, i) => (
-                  <button key={u} onClick={() => setPhoto(i)} aria-label={`Show photo ${i + 1}`} className={`shrink-0 overflow-hidden rounded-md ring-2 ${i === photo ? "ring-brand-600" : "ring-transparent"}`}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={u} alt="" className="size-12 object-cover" />
+      <ReviewCard
+        key={item.id}
+        ref={card}
+        item={item}
+        saleId={saleId}
+        edits={edits[item.id]}
+        onEdit={(e) => setEdits((all) => ({ ...all, [item.id]: { ...all[item.id], ...e } }))}
+        onApproved={onApproved}
+      />
+
+      <div className="mt-3 hidden items-center justify-between sm:flex">
+        <div className="flex gap-1">
+          <Button variant="ghost" onClick={() => go(-1)} disabled={index === 0}>
+            <ChevronLeft className="size-4" aria-hidden /> Previous
+          </Button>
+          <Button variant="ghost" onClick={() => go(1)} disabled={index >= queue.length - 1}>
+            Skip <ChevronRight className="size-4" aria-hidden />
+          </Button>
+        </div>
+        <Link href={`/sales/${saleId}/items/${item.id}?from=review`} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
+          <PencilLine className="size-4" aria-hidden /> Full edit
+        </Link>
+      </div>
+      {analyzing.length ? (
+        <div className="mt-4">
+          <AnalyzingList analyzing={analyzing} saleId={saleId} />
+        </div>
+      ) : null}
+
+      <StickyBar label="Review actions">
+        <div className="mb-2 grid grid-cols-3 gap-2">
+          <Button variant="secondary" onClick={() => go(-1)} disabled={index === 0}>
+            <ChevronLeft className="size-4" aria-hidden /> Prev
+          </Button>
+          <Button variant="secondary" onClick={() => go(1)} disabled={index >= queue.length - 1}>
+            Skip <ChevronRight className="size-4" aria-hidden />
+          </Button>
+          <ButtonLink href={`/sales/${saleId}/items/${item.id}?from=review`} variant="secondary">
+            Full edit
+          </ButtonLink>
+        </div>
+        <Button size="lg" className="w-full" onClick={() => card.current?.approve()}>
+          Approve &amp; next
+        </Button>
+      </StickyBar>
+    </div>
+  );
+}
+
+function AnalyzingList({ analyzing, saleId }: { analyzing: { id: string; item_number: number; label: string }[]; saleId: string }) {
+  return (
+    <div className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900 ring-1 ring-sky-200" data-testid="analyzing-list">
+      <p className="flex items-center gap-2 font-medium">
+        <Loader2 className="size-4 animate-spin" aria-hidden /> Still analyzing — they&apos;ll join the queue when ready:
+      </p>
+      <ul className="mt-1 flex flex-wrap gap-x-3 text-xs">
+        {analyzing.map((a) => (
+          <li key={a.id}>
+            <Link href={`/sales/${saleId}/items/${a.id}`} className="underline underline-offset-2">
+              #{itemNumber(a.item_number)} {a.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const ReviewCard = forwardRef<
+  CardHandle,
+  { item: ReviewItem; saleId: string; edits?: { title?: string; price?: string }; onEdit: (e: { title?: string; price?: string }) => void; onApproved: (i: Item) => void }
+>(function ReviewCard({ item, edits, onEdit, onApproved }, ref) {
+  const [title, setTitle] = useState(edits?.title ?? item.title ?? item.quick_label ?? "");
+  const [price, setPrice] = useState(
+    edits?.price ?? (item.draft_price != null ? String(item.draft_price) : item.suggested_tag_price != null && !item.pricingStale ? String(item.suggested_tag_price) : ""),
+  );
+  const [photo, setPhoto] = useState(0);
+  const [viewer, setViewer] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const priceRef = useRef<HTMLInputElement>(null);
+  const [live, setLive] = useState<Item>(item);
+  const autosave = useAutosave<Record<string, unknown>, { item: Item }>({ url: `/api/items/${item.id}`, label: "review edits", onSaved: (res) => setLive(res.item) });
+  const approval = useApproval({
+    item: { ...live, title: title || null },
+    priceText: price,
+    pricingStale: item.pricingStale,
+    beforeApprove: () => autosave.flush(),
+    onApproved: (i) => onApproved(i),
+  });
+
+  useImperativeHandle(ref, () => ({
+    flush: () => autosave.flush(),
+    approve: () => approval.approve(true),
+    focusPrice: () => {
+      priceRef.current?.focus();
+      priceRef.current?.select();
+    },
+  }));
+
+  const photos = item.photoUrls;
+  const lot = item.quantity > 1;
+  return (
+    <Card className="mt-4 overflow-hidden" data-testid="review-card">
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+        <div className="min-w-0 bg-stone-100">
+          {photos.length ? (
+            <button type="button" className="block w-full" onClick={() => setViewer(true)} aria-label="Enlarge photo">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photos[photo]} alt={`${title || "Item"} photo ${photo + 1}`} className="aspect-[4/3] w-full cursor-zoom-in object-contain md:aspect-auto md:h-[min(56vh,500px)]" />
+            </button>
+          ) : (
+            <div className="grid aspect-[4/3] place-items-center text-sm text-stone-500">No photos</div>
+          )}
+          {photos.length > 1 ? (
+            <div className="flex gap-1.5 overflow-x-auto p-2">
+              {photos.map((u, i) => (
+                <button key={u} onClick={() => setPhoto(i)} aria-label={`Show photo ${i + 1}`} className={`shrink-0 overflow-hidden rounded-md ring-2 ${i === photo ? "ring-brand-600" : "ring-transparent"}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt="" className="size-12 object-cover" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-sm font-semibold text-stone-500">#{itemNumber(item.item_number)}</span>
+              <StatusBadge status={item.status} />
+              {item.location ? <span className="text-xs text-stone-500">{item.location}</span> : null}
+            </div>
+            <SaveIndicator status={autosave.status} error={autosave.error} onRetry={() => void autosave.retry()} />
+          </div>
+          <div>
+            <label htmlFor="review-title" className="text-xs font-medium text-stone-500">
+              Title
+            </label>
+            <Input
+              id="review-title"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                onEdit({ title: e.target.value });
+                autosave.queue({ title: e.target.value.trim() || null });
+              }}
+              className="mt-1 h-12 text-lg font-semibold"
+            />
+            <p className="mt-1.5 text-sm text-stone-600">
+              {[item.category, item.brand, item.model, item.condition !== "unknown" ? CONDITION_LABELS[item.condition] : "Condition unknown", lot ? `Lot of ${item.quantity}` : null]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            {item.description ? (
+              <div className="mt-2 text-sm leading-relaxed text-stone-700">
+                <p className={expanded ? undefined : "line-clamp-3"}>{item.description}</p>
+                {item.description.length > 180 ? (
+                  <button type="button" onClick={() => setExpanded((x) => !x)} className="mt-1 min-h-8 text-sm font-medium text-brand-700" aria-expanded={expanded}>
+                    {expanded ? "Show less" : "Show full description"}
                   </button>
-                ))}
+                ) : null}
               </div>
             ) : null}
           </div>
 
-          <div className="flex flex-col gap-4 p-4 sm:p-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-sm font-semibold text-stone-500">#{itemNumber(item.item_number)}</span>
-              <StatusBadge status={item.status} />
-            </div>
-            <div>
-              <label htmlFor="review-title" className="sr-only">
-                Title
-              </label>
-              <Input id="review-title" value={title} onChange={(e) => setTitle(e.target.value)} className="h-12 border-transparent px-2 text-xl font-semibold shadow-none hover:border-stone-300 focus:border-brand-500" />
-              <p className="mt-1 px-2 text-sm text-stone-600">
-                {[item.category, item.brand, item.model, item.condition !== "unknown" ? CONDITION_LABELS[item.condition] : null].filter(Boolean).join(" · ")}
+          {item.status === "error" ? (
+            <p className="flex gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900 ring-1 ring-red-200">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Analysis failed. Retry from Full edit, or set the price yourself here.
+            </p>
+          ) : null}
+
+          <div className="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70">
+            {item.pricingStale && item.suggested_tag_price != null ? (
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-900">
+                <History className="size-3.5" aria-hidden /> The previous suggestion ({formatMoney(item.suggested_tag_price)}) is out of date.
               </p>
-              {item.description ? <p className="mt-2 line-clamp-4 px-2 text-sm leading-relaxed text-stone-700">{item.description}</p> : null}
-            </div>
-
-            <div className="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wide text-stone-500">AI suggested</p>
-                  <p className="text-2xl font-semibold tabular-nums text-stone-900">{formatMoney(item.suggested_tag_price)}</p>
-                  {item.suggested_low != null ? <p className="text-xs text-stone-600">Range {formatRange(item.suggested_low, item.suggested_high)}</p> : null}
-                </div>
-                <EvidenceMeter quality={item.evidence_quality} />
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wide text-stone-500">Suggested</p>
+                <p className="text-2xl font-semibold tabular-nums text-stone-900">{item.pricingStale ? "—" : formatMoney(item.suggested_tag_price)}</p>
+                {!item.pricingStale && item.suggested_low != null ? <p className="text-xs text-stone-600">Range {formatRange(item.suggested_low, item.suggested_high)}</p> : null}
               </div>
-              {item.pricing_rationale ? <p className="mt-2 text-sm text-stone-600">{item.pricing_rationale}</p> : null}
+              <EvidenceMeter quality={item.pricingStale ? null : item.evidence_quality} />
             </div>
-
-            {item.specialist_review || item.pricing_warnings.length || item.status === "error" ? (
-              <ul className="space-y-1 text-sm">
-                {item.status === "error" ? (
-                  <li className="flex gap-2 text-red-800">
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Analysis failed — open the item to retry.
-                  </li>
-                ) : null}
-                {item.specialist_review ? (
-                  <li className="flex gap-2 text-violet-800">
-                    <Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden /> Specialist review recommended
-                  </li>
-                ) : null}
-                {item.pricing_warnings.slice(0, 3).map((w) => (
-                  <li key={w} className="flex gap-2 text-amber-900">
-                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden /> {w}
+            {!item.pricingStale && item.pricing_rationale ? <p className="mt-2 text-sm text-stone-600">{item.pricing_rationale}</p> : null}
+            {item.usedEvidence.length ? (
+              <ul className="mt-2 space-y-1 text-xs text-stone-700" aria-label="Comparables used">
+                {item.usedEvidence.slice(0, 4).map((e) => (
+                  <li key={e.id} className="flex min-w-0 gap-1.5">
+                    <span className="rounded bg-stone-800 px-1 font-mono text-[10px] font-semibold text-white">{compRef(e.ref)}</span>
+                    <span className="font-medium uppercase">{e.price_type}</span>
+                    <span className="tabular-nums">{formatMoney(e.price)}</span>
+                    <span className="truncate text-stone-500">{e.title}</span>
                   </li>
                 ))}
               </ul>
             ) : null}
-
-            <div className="mt-auto hidden gap-2 sm:flex sm:items-end">
-              <div className="w-40">
-                <label htmlFor="review-price" className="mb-1.5 block text-sm font-medium text-stone-700">
-                  Tag price
-                </label>
-                <MoneyInput id="review-price" ref={priceRef} value={price} onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ""))} className="h-13 text-xl font-semibold" />
-              </div>
-              <Button size="lg" className="flex-1" onClick={approve} loading={busy} icon={<CheckCircle2 className="size-5" aria-hidden />}>
-                Approve
-              </Button>
-            </div>
-            <div className="hidden items-center justify-between sm:flex">
-              <div className="flex gap-1">
-                <Button variant="ghost" size="sm" onClick={() => go(-1)} disabled={index === 0}>
-                  <ChevronLeft className="size-4" aria-hidden /> Previous
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => go(1)} disabled={index >= queue.length - 1}>
-                  Skip <ChevronRight className="size-4" aria-hidden />
-                </Button>
-              </div>
-              <Link href={`/sales/${saleId}/items/${item.id}`} className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
-                <PencilLine className="size-4" aria-hidden /> Full edit
-              </Link>
-            </div>
+            {!item.pricingStale && item.pricing_warnings.length ? (
+              <ul className="mt-2 space-y-1 text-xs text-amber-900">
+                {item.pricing_warnings.slice(0, 3).map((w) => (
+                  <li key={w} className="flex gap-1.5">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden /> {w}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
-        </div>
-      </Card>
 
-      {/* Mobile sticky bar */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 p-3 backdrop-blur sm:hidden">
-        <div className="flex gap-2">
-          <Button variant="secondary" size="lg" onClick={() => go(1)} disabled={index >= queue.length - 1} aria-label="Skip">
-            <ChevronRight className="size-5" aria-hidden />
-          </Button>
-          <div className="w-28">
-            <label htmlFor="review-price-m" className="sr-only">
-              Tag price
+          {item.specialist_review ? (
+            <p className="flex gap-2 text-sm text-violet-800">
+              <Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden /> Specialist review recommended
+            </p>
+          ) : null}
+
+          <ChecksList checks={approval.checks} acked={approval.acked} onToggle={approval.toggle} highlight={approval.highlight} idPrefix="ack" />
+
+          <div>
+            <label htmlFor="review-price" className="mb-1.5 block text-sm font-medium text-stone-700">
+              {lot ? `Tag price for the whole set of ${item.quantity}` : "Tag price"}
             </label>
-            <MoneyInput id="review-price-m" value={price} onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ""))} className="h-13 text-lg font-semibold" />
+            <div className="flex gap-2">
+              <div className="w-40">
+                <MoneyInput
+                  id="review-price"
+                  ref={priceRef}
+                  value={price}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/[^0-9.]/g, "");
+                    setPrice(v);
+                    onEdit({ price: v });
+                    autosave.queue({ draft_price: v === "" ? null : Number(v) });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void approval.approve(true);
+                    }
+                  }}
+                  className="h-12 text-xl font-semibold"
+                />
+              </div>
+              {/* Desktop only; phones use the sticky action bar. Wrapped because Button sets its own display. */}
+              <div className="hidden flex-1 sm:flex">
+                <Button size="lg" className="w-full" onClick={() => approval.approve(true)} loading={approval.busy} icon={<CheckCircle2 className="size-5" aria-hidden />}>
+                  Approve &amp; next
+                </Button>
+              </div>
+            </div>
+            {approval.error ? (
+              <p className="mt-2 text-sm text-red-700" role="alert">
+                {approval.error}
+              </p>
+            ) : null}
           </div>
-          <Button size="lg" className="flex-1" onClick={approve} loading={busy}>
-            Approve
-          </Button>
         </div>
       </div>
-    </div>
+      {viewer && photos.length ? (
+        <PhotoViewer photos={photos.map((u, i) => ({ id: u, src: u, alt: `Photo ${i + 1}` }))} index={photo} onIndex={setPhoto} onClose={() => setViewer(false)} />
+      ) : null}
+    </Card>
   );
-}
+});
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-stone-300 bg-white px-1.5 py-0.5 font-mono text-[11px] text-stone-700">{children}</kbd>;

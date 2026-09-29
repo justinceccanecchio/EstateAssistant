@@ -1,11 +1,13 @@
 import { median } from "./pricing/engine";
+import { isActionable } from "./status";
 import type { Item } from "./types";
 
 export interface SaleStats {
   total: number;
   draft: number;
   analyzing: number;
-  needsReview: number; // needs_review + ready + error: items waiting on the operator
+  /** Items waiting on the operator — exactly the batch-review queue (drafts, needs review, ready, failed). */
+  needsReview: number;
   ready: number;
   errors: number;
   approved: number;
@@ -34,7 +36,7 @@ export function saleStats(items: Item[]): SaleStats {
     total: items.length,
     draft: count("draft"),
     analyzing: count("analyzing"),
-    needsReview: count("needs_review") + count("ready") + count("error"),
+    needsReview: items.filter((i) => isActionable(i.status)).length,
     ready: count("ready"),
     errors: count("error"),
     approved: approvedItems.length,

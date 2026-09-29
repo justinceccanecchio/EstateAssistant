@@ -138,23 +138,50 @@ export const CreateSaleSchema = z
   });
 export type CreateSaleInput = z.infer<typeof CreateSaleSchema>;
 
+/**
+ * Partial sale update. Omitted fields stay undefined (unchanged); an empty
+ * string or null explicitly clears an optional field. Date order is checked
+ * by the caller against the merged saved values.
+ */
+const patchText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v ? v : null));
+const patchDate = z
+  .string()
+  .trim()
+  .nullable()
+  .optional()
+  .transform((v) => (v === undefined ? undefined : v ? v : null))
+  .refine((v) => v == null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Use YYYY-MM-DD");
+
 export const UpdateSaleSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  address: optionalText(200),
-  city: optionalText(80),
-  state: optionalText(40),
-  zip: optionalText(12),
-  start_date: optionalDate,
-  end_date: optionalDate,
-  notes: optionalText(4000),
+  name: z.string().trim().min(1, "Give the sale a name").max(120).optional(),
+  address: patchText(200),
+  city: patchText(80),
+  state: patchText(40),
+  zip: patchText(12),
+  start_date: patchDate,
+  end_date: patchDate,
+  notes: patchText(4000),
   status: z.enum(["active", "completed", "archived"]).optional(),
 });
+
+/** Drop undefined keys so a partial update never erases omitted fields. */
+export function definedOnly<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
 
 export const CreateItemSchema = z.object({
   client_request_id: z.string().trim().min(8).max(100),
   quick_label: optionalText(120),
   operator_notes: optionalText(4000),
   quantity: z.coerce.number().int().min(1).max(10000).optional(),
+  location: optionalText(80),
 });
 
 const money = z.coerce.number().min(0).max(10_000_000);
@@ -176,6 +203,11 @@ export const UpdateItemSchema = z
     is_group: z.boolean(),
     operator_notes: z.string().trim().max(4000).nullable(),
     quick_label: z.string().trim().max(120).nullable(),
+    location: z.string().trim().max(80).nullable(),
+    /** Operator's price before approval (kept per item; not an approval). */
+    draft_price: nullableMoney,
+    /** Remaining unresolved checks (removing one marks it resolved). */
+    missing_information: z.array(z.string().trim().min(1).max(300)).max(20),
     approved_price: nullableMoney,
   })
   .partial();
@@ -191,7 +223,8 @@ export const ComparableInputSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => (v ? v : null)),
-  price_type: z.enum(PRICE_TYPES),
+  // Must be chosen explicitly — a listing is never assumed to be a sale.
+  price_type: z.enum(["sold", "asking"], { message: "Choose whether this is a sold price or an asking price" }),
   price: money,
   shipping: nullableMoney.optional(),
   buyer_premium: nullableMoney.optional(),
@@ -202,17 +235,31 @@ export const ComparableInputSchema = z.object({
 });
 export type ComparableInput = z.infer<typeof ComparableInputSchema>;
 
+/** Selection/classification for any comparable; full correction for manual ones (checked in the service). */
 export const UpdateComparableSchema = z.object({
   included: z.boolean().optional(),
   verified: z.boolean().optional(),
   price: money.optional(),
   price_type: z.enum(PRICE_TYPES).optional(),
-  notes: optionalText(2000),
+  source_name: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(300).optional(),
+  url: z.string().trim().max(2000).nullable().optional(),
+  shipping: nullableMoney.optional(),
+  buyer_premium: nullableMoney.optional(),
+  location: patchText(120),
+  sale_date: patchDate,
+  condition: patchText(120),
+  notes: patchText(2000),
 });
 
 export const ApproveItemSchema = z.object({
   approved_price: money,
-  acknowledged_missing_info: z.boolean().optional(),
+  /** Ids of approval checks the operator explicitly acknowledged (see lib/approval.ts). */
+  acknowledged: z.array(z.string().max(40)).max(10).default([]),
+});
+
+export const AnalysisPhotosSchema = z.object({
+  photo_ids: z.array(z.string()).max(24),
 });
 
 export const PhotoOrderSchema = z.object({

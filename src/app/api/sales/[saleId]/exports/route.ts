@@ -15,7 +15,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/sales/[saleId]/
     const body = Body.parse(await readJson(req));
     const repo = await getRepo();
     await repo.insertExport({ sale_id: sale.id, type: body.type, item_count: body.item_count });
-    const label = body.type === "tags" ? "Price tags printed" : body.type === "evidence_report" ? "Pricing evidence report printed" : "Inventory report printed";
+    // A print dialog opening doesn't prove anything was printed, so this is recorded as a request.
+    const label = body.type === "tags" ? "Print requested: price tags" : body.type === "evidence_report" ? "Print requested: pricing evidence report" : "Print requested: inventory report";
     await repo.logActivity({ workspace_id: rc.workspaceId, sale_id: sale.id, item_id: null, type: `export_${body.type}`, message: `${label} (${body.item_count} items)`, metadata: {} });
     return { ok: true };
   });

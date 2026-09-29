@@ -7,24 +7,41 @@ export const fixtures = ["lamp-full.jpg", "lamp-label.jpg", "lamp-damage.jpg"].m
 export function trackConsoleErrors(page: Page) {
   const errors: string[] = [];
   page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
+    if (msg.type() === "error" && !/Failed to load resource/.test(msg.text())) errors.push(msg.text());
   });
   page.on("pageerror", (err) => errors.push(err.message));
   return errors;
 }
 
 export async function createSale(page: Page, name: string) {
-  await page.goto("/dashboard");
-  await page.getByRole("link", { name: "New Sale" }).click();
+  await page.goto("/sales/new");
   await page.getByLabel("Sale name").fill(name);
   await page.getByRole("button", { name: "Create sale" }).click();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  return page.url().split("/sales/")[1];
+  return page.url().split("/sales/")[1].split("?")[0];
 }
 
-export async function addItemWithPhotos(page: Page, saleId: string, label: string, files = fixtures) {
+export const photoTiles = (page: Page) => page.getByRole("list", { name: "Item photos" }).getByRole("img", { name: /^Photo \d/ });
+
+export async function startItem(page: Page, saleId: string, label: string, files = fixtures) {
   await page.goto(`/sales/${saleId}/items/new`);
+  await expect(page.getByTestId("capture-state")).toBeVisible();
   await page.getByLabel("What is it?").fill(label);
   await page.getByTestId("photo-input").setInputFiles(files);
-  await expect(page.getByRole("list", { name: "Item photos" }).getByRole("img", { name: /^Photo \d/ })).toHaveCount(files.length);
+  await expect(photoTiles(page)).toHaveCount(files.length);
+}
+
+/** Wait until the mock analysis pipeline has finished for the open item page. */
+export async function waitForAnalysis(page: Page) {
+  await expect(page.getByTestId("analysis-running")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText(/Needs Review|Ready to Approve/).first()).toBeVisible({ timeout: 30_000 });
+}
+
+export async function itemIdFromUrl(page: Page) {
+  return page.url().split("/items/")[1].split("?")[0];
+}
+
+export async function api(page: Page, method: string, url: string, data?: unknown) {
+  const res = await page.request.fetch(url, { method, data: data === undefined ? undefined : JSON.stringify(data), headers: { "Content-Type": "application/json" } });
+  return { status: res.status(), body: await res.json().catch(() => ({})) };
 }

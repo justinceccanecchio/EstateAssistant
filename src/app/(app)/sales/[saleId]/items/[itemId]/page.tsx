@@ -1,9 +1,10 @@
 import { ItemHistory } from "@/components/items/item-history";
 import { ItemWorkspace } from "@/components/items/item-workspace";
 import { configuredProviders } from "@/lib/comps";
-import { activeAiProvider } from "@/lib/env";
+import { activeAiProvider, env } from "@/lib/env";
 import { itemNumber } from "@/lib/format";
 import { getItemPage } from "@/lib/queries";
+import { MAX_ANALYSIS_PHOTOS } from "@/lib/services/photos";
 
 export const dynamic = "force-dynamic";
 
@@ -17,8 +18,9 @@ export async function generateMetadata({ params }: PageProps<"/sales/[saleId]/it
   }
 }
 
-export default async function ItemPage({ params }: PageProps<"/sales/[saleId]/items/[itemId]">) {
+export default async function ItemPage({ params, searchParams }: PageProps<"/sales/[saleId]/items/[itemId]">) {
   const { saleId, itemId } = await params;
+  const sp = await searchParams;
   const data = await getItemPage(saleId, itemId);
   return (
     <ItemWorkspace
@@ -31,6 +33,9 @@ export default async function ItemPage({ params }: PageProps<"/sales/[saleId]/it
       nav={data.nav}
       externalSources={configuredProviders().map((p) => p.status().name)}
       aiProvider={activeAiProvider()}
+      staleMs={env.analysisStaleMs}
+      maxAnalysisPhotos={MAX_ANALYSIS_PHOTOS}
+      fromReview={sp.from === "review"}
       history={<ItemHistory activity={data.activity} runs={data.analysisRuns} />}
     />
   );

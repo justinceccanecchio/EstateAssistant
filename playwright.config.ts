@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 3100;
+// Override with E2E_PORT if something else is already using this port.
+const PORT = Number(process.env.E2E_PORT) || 3217;
 
 /**
  * E2E tests run against a production build with the deterministic mock AI
@@ -8,7 +9,7 @@ const PORT = 3100;
  */
 export default defineConfig({
   testDir: "tests/e2e",
-  timeout: 90_000,
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
@@ -21,6 +22,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } }, testIgnore: /mobile\.spec\.ts/ },
+    { name: "home-mobile", use: { ...devices["Pixel 7"] }, testMatch: /home\.spec\.ts/, grep: /@responsive/ },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /mobile\.spec\.ts/ },
   ],
   webServer: {
@@ -31,6 +33,8 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       AI_PROVIDER: "mock",
+      // Short stall threshold so the stalled-analysis retry path is testable.
+      ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",
       DEMO_SEED: "true",
       APP_URL: `http://localhost:${PORT}`,

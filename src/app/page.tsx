@@ -1,144 +1,139 @@
 import Link from "next/link";
-import { Camera, ClipboardCheck, FileSpreadsheet, ListChecks, Printer, Scale, ScanSearch, Tags } from "lucide-react";
+import { CalendarDays, Camera, ChevronRight, ListChecks, Plus, Printer, Settings, Store } from "lucide-react";
 import { brand } from "@/config/brand";
 import { Logo } from "@/components/layout/app-header";
-import { ButtonLink } from "@/components/ui/button";
-import { EvidenceMeter } from "@/components/status-badge";
+import { LoadDemoButton } from "@/components/sales/load-demo-button";
 import { Badge } from "@/components/ui/badge";
+import { ButtonLink } from "@/components/ui/button";
+import { formatDateRange } from "@/lib/format";
+import { getDashboard } from "@/lib/queries";
+
+// Home shows live sales, so it renders per request.
+export const dynamic = "force-dynamic";
 
 const steps = [
-  { icon: Camera, title: "Photograph", text: "Snap a few photos of each item — the whole piece, labels, maker's marks, any damage." },
-  { icon: ScanSearch, title: "Review the AI draft", text: "Get a title, description, and identifying details, with anything uncertain clearly marked." },
-  { icon: Scale, title: "Approve pricing", text: "See comparable prices and a suggested range with the evidence behind it. You set the final price." },
-  { icon: Printer, title: "Print & export", text: "Print price tags, export the inventory to a spreadsheet, and save a sale report." },
+  { icon: Camera, title: "Add photos", text: "Photograph each item. Several photos can belong to one item." },
+  { icon: ListChecks, title: "Review items and prices", text: "Check the drafts and suggested prices. You set the final price." },
+  { icon: Printer, title: "Print tags", text: "Print price tags and export your inventory." },
 ];
 
-const features = [
-  { icon: ListChecks, title: "Organizes item photos", text: "Multiple photos per item, grouped lots, and a numbered inventory for the whole sale." },
-  { icon: ClipboardCheck, title: "Drafts descriptions", text: "Plain-language drafts that say “appears to be” when something can't be confirmed." },
-  { icon: Scale, title: "Researches comparables", text: "Uses comparable prices when available — and always keeps asking prices separate from sold prices." },
-  { icon: ScanSearch, title: "Flags uncertainty", text: "Shows what's missing, when evidence is thin, and when an item deserves a specialist's eye." },
-  { icon: Tags, title: "Generates tags", text: "Clean, printable price tags using only the prices you approved." },
-  { icon: FileSpreadsheet, title: "Exports inventory", text: "CSV for spreadsheets and a printable report for your records or your client." },
-];
+export default async function HomePage() {
+  const { sales } = await getDashboard();
+  const recent = [...sales]
+    .sort((a, b) => ((b.stats.lastUpdated ?? b.sale.updated_at) > (a.stats.lastUpdated ?? a.sale.updated_at) ? 1 : -1))
+    .slice(0, 3);
 
-export default function LandingPage() {
   return (
     <div className="flex min-h-full flex-col bg-canvas">
-      <header className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Logo />
-        <Link href="/dashboard" className="rounded-lg px-3 py-2 text-sm font-medium text-stone-700 hover:bg-white">
-          Open app
-        </Link>
+      <header className="border-b border-stone-200 bg-white/90">
+        <div className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-4 px-4 sm:px-6">
+          <Logo href="/" />
+          <nav aria-label="Main" className="flex items-center gap-1 text-sm">
+            <Link href="/dashboard" className="rounded-lg px-3 py-2 font-medium text-stone-700 hover:bg-stone-100">
+              Sales
+            </Link>
+            <Link href="/settings" className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-stone-500 hover:bg-stone-100 hover:text-stone-700">
+              <Settings className="size-4" aria-hidden />
+              <span className="sr-only sm:not-sr-only">Settings</span>
+            </Link>
+          </nav>
+        </div>
       </header>
 
-      <main className="flex-1">
-        <section className="mx-auto grid max-w-6xl items-center gap-12 px-4 pb-16 pt-10 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:pt-16">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wider text-brand-600">{brand.name}</p>
-            <h1 className="mt-3 text-4xl font-semibold tracking-tight text-stone-900 sm:text-5xl">{brand.tagline}</h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-stone-600">{brand.description}</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <ButtonLink href="/sales/new" size="lg">
-                Start a Sale
-              </ButtonLink>
-              <ButtonLink href="#how-it-works" size="lg" variant="secondary">
-                See How It Works
-              </ButtonLink>
-            </div>
-            <p className="mt-6 text-sm text-stone-500">{brand.appraisalNote}</p>
-          </div>
-
-          {/* Static product preview */}
-          <div aria-hidden className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xl shadow-stone-900/5">
-            <div className="flex gap-4">
-              <div className="grid size-28 shrink-0 place-items-center rounded-lg bg-[#f1ecea]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/demo/mixer-1.svg" alt="" className="size-full rounded-lg object-cover" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-stone-500">Item 003 · Small Appliances</p>
-                <p className="mt-0.5 font-semibold text-stone-900">KitchenAid tilt-head stand mixer, red</p>
-                <p className="mt-1 text-sm text-stone-600">Label appears to read “KitchenAid”. Operation not tested.</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Badge tone="neutral">3 photos</Badge>
-                  <Badge tone="amber">Confirm it runs</Badge>
-                </div>
-              </div>
-            </div>
-            <div className="mt-4 rounded-xl bg-stone-50 p-4">
-              <div className="flex items-end justify-between">
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wide text-stone-500">Suggested estate-sale price</p>
-                  <p className="mt-1 text-3xl font-semibold text-stone-900">$120</p>
-                  <p className="text-sm text-stone-600">Range $100–$150</p>
-                </div>
-                <EvidenceMeter quality="moderate" />
-              </div>
-              <p className="mt-3 text-sm leading-relaxed text-stone-600">
-                Two sold comparables at $140–$165 for the same model and one asking price at $180. Untested operation supports a mid-range tag.
-              </p>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-lg bg-white p-2 ring-1 ring-stone-200">
-                  <Badge tone="green">Sold</Badge> <span className="ml-1 font-semibold">$140</span>
-                </div>
-                <div className="rounded-lg bg-white p-2 ring-1 ring-stone-200">
-                  <Badge tone="blue">Asking</Badge> <span className="ml-1 font-semibold">$180</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section id="how-it-works" className="border-y border-stone-200 bg-white py-16">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
-            <h2 className="text-2xl font-semibold tracking-tight text-stone-900">How it works</h2>
-            <p className="mt-2 text-stone-600">Built for walking through a house with a phone in your hand.</p>
-            <ol className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              {steps.map((s, i) => (
-                <li key={s.title} className="rounded-xl border border-stone-200 bg-canvas p-5">
-                  <div className="flex items-center gap-3">
-                    <span className="grid size-9 place-items-center rounded-full bg-brand-600 text-sm font-semibold text-white">{i + 1}</span>
-                    <s.icon className="size-5 text-brand-600" aria-hidden />
-                  </div>
-                  <h3 className="mt-4 font-semibold text-stone-900">{s.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-stone-600">{s.text}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
-          <h2 className="text-2xl font-semibold tracking-tight text-stone-900">What {brand.name} does</h2>
-          <div className="mt-8 grid gap-x-8 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
-            {features.map((f) => (
-              <div key={f.title} className="flex gap-3">
-                <f.icon className="mt-0.5 size-5 shrink-0 text-brand-600" aria-hidden />
-                <div>
-                  <h3 className="font-semibold text-stone-900">{f.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-stone-600">{f.text}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-14 rounded-2xl bg-brand-800 px-6 py-10 text-white sm:px-10">
-            <h2 className="text-2xl font-semibold tracking-tight">You stay in charge of every price.</h2>
-            <p className="mt-3 max-w-2xl leading-relaxed text-brand-100">
-              {brand.name} drafts and researches; it never decides. Suggestions come with the evidence behind them, and when the evidence is thin, it says so
-              instead of guessing. {brand.appraisalNote}
-            </p>
-            <ButtonLink href="/sales/new" size="lg" variant="secondary" className="mt-6">
-              Start a Sale
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-10 sm:px-6 sm:py-14">
+        <section aria-labelledby="home-title">
+          <h1 id="home-title" className="text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl">
+            Prepare your next estate sale.
+          </h1>
+          <p className="mt-3 text-lg leading-relaxed text-stone-600">Organize item photos, review suggested prices, and print your sale tags.</p>
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+            <ButtonLink href="/sales/new" size="lg" icon={<Plus className="size-5" aria-hidden />} className="w-full sm:w-auto">
+              New Sale
+            </ButtonLink>
+            <ButtonLink href="/dashboard" size="lg" variant="ghost" className="w-full sm:w-auto">
+              View Sales
             </ButtonLink>
           </div>
         </section>
+
+        <section aria-labelledby="recent-title" className="mt-12">
+          <h2 id="recent-title" className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+            {recent.length ? "Recent sales" : "Your sales"}
+          </h2>
+          {recent.length ? (
+            <>
+              <ul className="mt-3 divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 bg-white" data-testid="recent-sales">
+                {recent.map(({ sale, stats }) => (
+                  <li key={sale.id}>
+                    <Link href={`/sales/${sale.id}`} className="flex min-h-16 items-center gap-3 px-4 py-3 hover:bg-stone-50">
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-semibold text-stone-900">{sale.name}</span>
+                          {sale.is_demo ? <Badge tone="violet">Demo data</Badge> : null}
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-stone-600">
+                          {sale.start_date || sale.end_date ? (
+                            <span className="inline-flex items-center gap-1">
+                              <CalendarDays className="size-3.5 text-stone-400" aria-hidden />
+                              {formatDateRange(sale.start_date, sale.end_date)}
+                            </span>
+                          ) : null}
+                          <span>
+                            {stats.total} item{stats.total === 1 ? "" : "s"}
+                            {stats.needsReview ? ` · ${stats.needsReview} to review` : ""}
+                          </span>
+                        </p>
+                      </div>
+                      <ChevronRight className="size-5 shrink-0 text-stone-400" aria-hidden />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              {sales.length > recent.length ? (
+                <Link href="/dashboard" className="mt-3 inline-flex min-h-10 items-center text-sm font-medium text-brand-700 hover:underline">
+                  See all {sales.length} sales
+                </Link>
+              ) : null}
+            </>
+          ) : (
+            <div className="mt-3 flex flex-col items-center rounded-xl border border-dashed border-stone-300 bg-white/60 px-6 py-10 text-center" data-testid="home-empty">
+              <div className="rounded-full bg-brand-50 p-3 text-brand-600">
+                <Store className="size-6" aria-hidden />
+              </div>
+              <p className="mt-3 font-semibold text-stone-900">No sales yet</p>
+              <p className="mt-1 max-w-sm text-sm text-stone-600">Create your first sale, then start photographing items. Or open the sample sale to look around — it&apos;s clearly marked as demo data.</p>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                <ButtonLink href="/sales/new">Create your first sale</ButtonLink>
+                <LoadDemoButton label="Open sample sale" />
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section aria-labelledby="how-title" className="mt-12">
+          <h2 id="how-title" className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+            How it works
+          </h2>
+          <ol className="mt-3 grid gap-3 sm:grid-cols-3">
+            {steps.map((s, i) => (
+              <li key={s.title} className="flex gap-3 rounded-xl border border-stone-200 bg-white p-4 sm:flex-col">
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-600 text-sm font-semibold text-white" aria-hidden>
+                  {i + 1}
+                </span>
+                <div>
+                  <h3 className="flex items-center gap-1.5 font-semibold text-stone-900">
+                    <s.icon className="size-4 text-brand-600" aria-hidden />
+                    {s.title}
+                  </h3>
+                  <p className="mt-1 text-sm leading-relaxed text-stone-600">{s.text}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
       </main>
 
-      <footer className="border-t border-stone-200 py-8 text-center text-xs text-stone-500">
-        <p>{brand.disclaimer}</p>
-      </footer>
+      <footer className="mx-auto w-full max-w-3xl px-4 pb-8 text-xs text-stone-500 sm:px-6">{brand.disclaimer}</footer>
     </div>
   );
 }

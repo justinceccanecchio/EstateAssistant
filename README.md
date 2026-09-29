@@ -6,12 +6,16 @@ EstateAssistant is a *preparation tool* for estate-sale operators — not a mark
 
 > EstateAssistant provides pricing research and decision support. Final pricing decisions remain with the operator. Pricing suggestions are not professional appraisals.
 
+> ⚠️ **Not for public exposure yet.** This is a single-operator prototype. The fixed workspace context in `src/lib/auth/context.ts` is **not authentication**: anyone who can reach the server can read and change every sale. Put it behind access restriction (VPN, platform password protection, or real sign-in) before storing real sale data on a public URL.
+
 ---
 
 ## Contents
 
 - [Quick start (demo mode, no keys needed)](#quick-start)
+- [Feature status: demo vs. implemented vs. verified](#feature-status)
 - [What's in the app](#whats-in-the-app)
+- [Saving, editing and reliability](#saving-editing-and-reliability)
 - [Architecture](#architecture)
 - [Environment variables](#environment-variables)
 - [Supabase setup](#supabase-setup)
@@ -37,7 +41,8 @@ Open http://localhost:3000. With no configuration the app runs in **demo mode**:
 
 - Data is stored in a local JSON file (`.data/db.json`) and photos in `.data/photos/`.
 - A demo sale ("Maple Street Estate Sale", 8 items) is seeded automatically. Demo photos are illustrations and demo comparables are fixtures. Both are labeled **DEMO** everywhere.
-- AI analysis uses the **offline demo analyzer**. It does not look at photos; it builds a clearly labeled placeholder draft from the optional "What is it?" label. Price suggestions are calculated from your comparables with transparent rules.
+- Photo recognition is **off**: the offline demo analyzer does not look at photos. It builds a placeholder draft from the optional "What is it?" label, and the capture screen says so plainly. Price suggestions are calculated from your comparables with transparent rules.
+- Existing local data files from earlier versions are upgraded in place on first read; nothing is deleted.
 
 To get real photo analysis, add `ANTHROPIC_API_KEY` to `.env.local` (see below) and restart.
 
@@ -58,32 +63,60 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 ---
 
+## Feature status
+
+| Feature | Status |
+| --- | --- |
+| Sales, capture, multi-photo items, autosave, review, approval, tags, CSV, PDF/print reports | ✅ Implemented and covered by automated browser tests (local demo storage + mock AI) |
+| Local demo storage (`.data/`) | ✅ Implemented and tested |
+| Anthropic Claude vision + AI pricing | ⚠️ Implemented, **not verified against the live API** (no key was available). Request/response handling is tested against a local fake API server |
+| Supabase database + storage (incl. the second migration) | ⚠️ Implemented, **not verified against a live project** |
+| eBay Browse API (active listings → asking-price candidates) | ⚠️ Implemented, **not verified live** (no credentials) |
+| Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
+| Facebook Marketplace | Manual entry only (no public API) |
+| Demo sale ("Maple Street") | Demo data: illustrations and fixture comparables, labeled everywhere |
+
+---
+
 ## What's in the app
 
 | Route | Purpose |
 | --- | --- |
 | `/` | Public landing page |
-| `/dashboard` | Sales, with items / needs review / approved / approved value |
+| `/dashboard` | Sales, with items / to review / approved / approved value |
 | `/sales/new` | Create a sale (only the name is required) |
-| `/sales/[saleId]` | Sale workspace: grid/list inventory, filter, search, sort, sale metrics |
-| `/sales/[saleId]/items/new` | **Capture**: multi-photo upload, then "Analyze & add next item" (rapid capture) |
-| `/sales/[saleId]/items/[itemId]` | **Item review**: photos · item info (AI draft vs. edited) · pricing & evidence · approval |
-| `/sales/[saleId]/review` | **Batch review**: one item at a time, keyboard shortcuts (A approve, ←/→ move, P price, E edit) |
-| `/sales/[saleId]/tags` | Printable tags (4 or 8 per letter page, optional QR code and sale name). Approved prices only |
+| `/sales/[saleId]` | Sale workspace: **progress summary** (Capture → Review & price → Print & export, with the next useful action), grid/list inventory with search, status tabs, and **Filters** (category, room, needs-attention, sort). Filters live in the URL; scroll position is restored when you come back from an item |
+| `/sales/[saleId]/items/new` | **Add item**: multiple photos per item, optional label / quantity / room, then **Analyze & add next** (rapid capture), **Review item**, **Save draft**, or **enter details and price yourself** |
+| `/sales/[saleId]/items/[itemId]` | **Item review**: main photo, "Needs your attention", essentials (title, description, condition, working status, quantity, room), **Set price** + **Approve & next**, pricing research. Brand/model/material/size/notes, "What the AI saw", photo management and history are in expandable sections |
+| `/sales/[saleId]/review` | **Batch review**: one item at a time; Previous / Skip / Full edit / Approve & next on phones and desktop; keyboard: A approve & next, ←/→ move, P price, E full edit; Undo reopens the last approval |
+| `/sales/[saleId]/tags` | Tag center: choose which approved items to print (or reprint one from its item page), 4 or 8 per letter page, optional sale name / room / QR code. Approved prices only; lots print "for the set of N" |
 | `/sales/[saleId]/export` | CSV, PDF inventory report, pricing evidence report |
-| `/sales/[saleId]/report` | Printable inventory report (`?type=evidence` for the internal pricing evidence report) |
-| `/settings` | Integration status, connection tests, failure simulation |
+| `/sales/[saleId]/report` | Printable inventory report (internal notes and rooms off by default; `?type=evidence` for the internal pricing evidence report) |
+| `/settings` | Integration status, connection tests, failure simulation, demo sale |
 
 ### Core workflow
 
 1. **Create a sale.**
-2. **Add an item.** The item is saved the moment you pick the first photo, so photos are never orphaned. Upload several photos (drag and drop, file picker, or phone camera), reorder them, choose the primary photo, and delete any you don't want.
-3. **Analyze.** Analysis runs in the background (`after()`), so you can start the next item right away. The item goes `Draft → Analyzing → Needs Review / Ready to Approve`, or `Analysis Failed` with a Retry button.
-4. **Review the draft.** Every AI field is editable and marked "AI draft" until you edit it or click **Accept Draft**. Brand, model and material show whether they were *observed in photos* or *inferred*.
-5. **Add comparables.** Enter them manually (always available), use eBay search if configured, or open the suggested research links in your browser.
-6. **Get a price suggestion.** You get a range, a tag price, an evidence grade, a plain-language rationale, and warnings.
-7. **Approve.** Set the tag price and approve. The AI suggestion and your price are both kept.
-8. **Print tags, export CSV, and print or download the report.**
+2. **Add an item.** It's saved the moment you pick the first photo (or tap Save draft). Photos of one item stay together; order follows your selection, not upload speed. Tap a photo for the enlarged viewer (zoom, previous/next, make primary, reorder, choose whether the AI uses it, delete). A failed upload has to be retried or removed before you move on, and it can never attach to the next item.
+3. **Analyze in the background.** The item shows `Analyzing` with its current step (reading photos → looking for comparables → working out a price). You can keep photographing. If a run takes much longer than usual, the item offers **Retry analysis** on the same item and photos.
+4. **Review.** Fields the AI filled are marked "AI draft" until you edit them. "Needs your attention" collects unresolved checks (with a **Done** button each), inferred brand/model/material, unknown condition, and outdated prices.
+5. **Price.** Add comparables (you must choose *Sold* or *Asking*), select retrieved listings you've checked, and **Update suggestion**. Or just type your own price — research isn't required, and the price is recorded as operator-set.
+6. **Approve & next.** One approval policy everywhere (item page, phone bar, batch review, keyboard, API): unresolved checks, specialist flags and outdated suggestions must be acknowledged, and the server enforces it. Approving confirms the visible title, description and price.
+7. **Print & export.** Print selected tags, export CSV, print or download reports.
+
+---
+
+## Saving, editing and reliability
+
+- **Autosave.** Item edits save automatically (debounced) with a visible *Saving… / Saved / Couldn't save — Retry* state. Writes are serialized, so a slow response can never overwrite newer edits. Pending text is never labeled Saved.
+- **No lost edits.** Clicking any in-app link (item arrows, Next to review, breadcrumbs, sale links) waits for pending edits to save; if saving fails you choose **Save and leave**, **Stay**, or **Leave without saving**. Browser back, reload and closing the tab send pending edits with a `keepalive` request.
+- **Capture resume.** The in-progress item is remembered per sale; after a refresh the capture screen resumes it (with its uploaded photos, label, quantity and room) and lists recently added items from the server. Photos that hadn't finished uploading are not shown as saved.
+- **Batch review** keeps each item's edited title and price when you skip or go back, and returns to the same item after Full edit.
+- **Outdated suggestions.** Each recommendation stores a fingerprint of its inputs (identity, condition, working status, quantity, comparable content and selection). If any change, the suggestion shows as *out of date* everywhere — item page, inventory, batch review, CSV and reports — even after reload. A new suggestion never replaces a price you typed.
+- **Approved items are locked** on the server: content, photos, comparables, pricing and analysis require **Reopen**. Room and internal notes stay editable. The approval record (acknowledged checks, price basis, content snapshot, the recommendation it used) is kept after reopening.
+- **Analysis runs** are claimed atomically (two simultaneous requests can't start two runs), and every stage — draft, comparable retrieval, pricing — only writes while its run is still current, so a superseded run can't overwrite newer results.
+- **Photo uploads** carry a client upload id, so a retried upload never duplicates a photo; a per-item limit (24) is enforced by the repository (and a database trigger in Supabase). Partial failures clean up stored files. Deleting a sale deletes its stored photo files.
+- **AI photo selection.** Up to 8 photos are analyzed; open a photo to choose which. The item says when photos changed after the last analysis.
 
 ---
 
@@ -128,22 +161,22 @@ tests/unit, tests/e2e        ← Vitest + Playwright
 
 ### Data model
 
-Tables (see `supabase/migrations/20260928000000_init.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, then `20261001000000_ux_reliability.sql`):
 
 | Table | Purpose |
 | --- | --- |
 | `workspaces` | Owner of all data (single demo workspace today); settings |
 | `sales` | Sale info, status, `next_item_number` counter |
-| `items` | One sellable lot (single object or a group). Readable `item_number` per sale; unique `client_request_id` for idempotent creation. AI draft snapshot (`ai_draft`), field provenance (`field_sources`, `field_basis`), suggestion fields, approved fields, `ai_price_at_approval`, `price_changed_by_operator`, `edit_count`, timestamps |
-| `item_photos` | Many photos per item, ordered by `position`; the first is primary |
-| `comparables` | Comparable records with an explicit `price_type` (`asking` / `sold` / `unknown`), source type (`manual` / `ebay` / `web_search` / `demo_fixture`), retrieval method, shipping and buyer's premium kept separate, `included` (operator selection) |
+| `items` | One sellable lot (single object or a group). Readable `item_number` per sale; unique `client_request_id` for idempotent creation. AI draft snapshot (`ai_draft`), field provenance (`field_sources`, `field_basis`), `location` (room), `draft_price`, analysis photo selection (`analysis_photo_ids`, `analyzed_photo_ids`), pipeline `ai_stage`, pricing freshness (`pricing_fingerprint`, `pricing_inputs`), approved fields, `approval_record`, `ai_price_at_approval`, `price_changed_by_operator`, `edit_count`, timestamps |
+| `item_photos` | Many photos per item, ordered by `position`; the first is primary; `client_upload_id` for idempotent uploads |
+| `comparables` | Comparable records with a stable per-item `ref_number` (C1, C2…), an explicit `price_type` (`asking` / `sold` / `unknown`), currency, source type (`manual` / `ebay` / `web_search` / `demo_fixture`), retrieval method, shipping and buyer's premium kept separate, `included` (operator selection for pricing) |
 | `ai_analysis_runs` | Each vision analysis: provider, model, prompt version, input summary, structured output, latency, tokens, estimated cost, error code |
-| `pricing_runs` | Each price recommendation: provider, comparable ids considered, guarded output, AI error if the rules fallback was used |
+| `pricing_runs` | Each price recommendation: provider, input fingerprint, an **evidence snapshot** (copies of the comparables with used/not-used and why), guarded output, AI error if the rules fallback was used. Later edits never rewrite an earlier recommendation's basis |
 | `item_revisions` | Field-level history (`old_value`, `new_value`, source `ai` / `operator`). Nothing is overwritten silently |
 | `activity_log` | Human-readable history ("Operator changed price from $60 to $50", "Price tags printed") |
 | `exports` | CSV / PDF / print events |
 
-**Reliability rules.** Item creation is idempotent: a repeated `client_request_id` returns the same item via the atomic `create_item()` SQL function. Every analysis ends in a reviewable draft or an explicit `error` state. A retry updates the same item. An in-flight analysis can't be started twice, and runs stuck for more than 3 minutes can be retried. A superseded run's result is discarded. Re-analysis never overwrites fields the operator has edited.
+**Reliability rules.** Item creation is idempotent: a repeated `client_request_id` returns the same item via the atomic `create_item()` SQL function. Every analysis ends in a reviewable draft or an explicit `error` state. A retry updates the same item. An in-flight analysis can't be started twice (atomic claim), and runs older than `ANALYSIS_STALE_MS` (default 3 minutes) can be retried. A superseded run's results are discarded at every stage. Re-analysis never overwrites fields the operator has edited.
 
 **AI-vs-operator records.** The AI title and description live in `items.ai_draft` and `ai_analysis_runs.output`; the final values live in the item. The AI price lives in `pricing_runs` and `ai_price_at_approval`; the final price is `approved_price`. Timestamps (`ai_completed_at`, `approved_at`) and `edit_count` support later evaluation.
 
@@ -166,13 +199,14 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `SEARCH_PROVIDER`, `SEARCH_API_KEY` | Optional web search: `tavily` or `serper` |
 | `APP_URL` | Base URL used in tag QR codes |
 | `DATA_DIR`, `DEMO_SEED` | Local demo storage location; auto-seed toggle |
+| `ANALYSIS_STALE_MS` | How long an analysis may run before Retry is offered (default 180000) |
 
 ---
 
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run the migration: paste `supabase/migrations/20260928000000_init.sql` into the SQL editor, or with the Supabase CLI run `supabase link` then `supabase db push`. This creates the tables, the `create_item()` function, `updated_at` triggers, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket.
+2. Run both migrations in order (SQL editor, or `supabase link` then `supabase db push`). They create the tables, the `create_item()` function, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the second migration.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
 4. Optional: seed the demo sale with `npm run db:seed`, or click **Load demo sale** on the empty dashboard.
 5. Open **Settings** and use **Test connection** to confirm.
@@ -185,7 +219,7 @@ Photos are served through `/api/photos/[id]` after an ownership check, so the bu
 
 Set `ANTHROPIC_API_KEY`. The provider (`src/lib/ai/anthropic.ts`) makes two calls:
 
-- **Item analysis.** Up to 8 photos of one item are sent together with the operator's optional label and notes. The response is constrained with **structured outputs** (a JSON schema generated from Zod), then validated and normalized. The prompt requires the model to separate *observed*, *inferred* and *unknown*; to return `null` rather than guess; never to claim functionality from photos; and to flag specialist review for art, jewelry, uncertain antiques and similar items.
+- **Item analysis.** Up to 8 photos of one item (the operator can choose which) are sent together with the operator's optional label and notes. The response is constrained with **structured outputs** (a JSON schema generated from Zod), then validated and normalized. The prompt requires the model to separate *observed*, *inferred* and *unknown*; to return `null` rather than guess; never to claim functionality from photos; and to flag specialist review for art, jewelry, uncertain antiques and similar items.
 - **Pricing.** Only runs when there is at least one usable comparable. The model sees only the comparables you have (referenced as `C1`, `C2`… and mapped back to real IDs), with asking and sold clearly labeled, and shipping and buyer's premium listed separately. Its output then passes **deterministic guardrails** (`pricing/engine.ts`):
   - Invented comparable IDs are dropped.
   - "Strong" evidence requires at least two relevant sold comparables.
@@ -193,7 +227,7 @@ Set `ANTHROPIC_API_KEY`. The provider (`src/lib/ai/anthropic.ts`) makes two call
   - Price order is repaired; an abstention clears all prices.
   - With zero usable comparables the result is always *insufficient*, and the AI is never called.
 
-If AI pricing fails, the transparent rules engine is used and labeled as such. Requests use adaptive thinking and the server-side refusal fallback (`fallbacks: "default"`). Friendly messages are shown for bad keys, quota or rate limits, timeouts, outages, malformed output and refusals. Every run is recorded with model, latency, tokens and estimated cost.
+If AI pricing fails, the transparent rules engine is used and labeled as such — and the same guardrails apply to that fallback (demo-only evidence can never be graded strong). Non-USD comparables are excluded from USD pricing with an explanation; there is no currency conversion. The rules' asking-price discount, condition factors and estate-sale factor are **prototype assumptions**, shown to operators under "How this is calculated", not validated market data. Requests use adaptive thinking and the server-side refusal fallback (`fallbacks: "default"`). Friendly messages are shown for bad keys, quota or rate limits, timeouts, outages, malformed output and refusals. Every run is recorded with model, latency, tokens and estimated cost.
 
 **Confidence display.** The app shows evidence grades (Strong / Moderate / Weak / Insufficient) and specific warnings ("No verified sold prices found", "Condition could not be confirmed"). It never shows numeric confidence percentages.
 
@@ -208,12 +242,12 @@ If AI pricing fails, the transparent rules engine is used and labeled as such. R
 | Source | Status | Data |
 | --- | --- | --- |
 | **Manual entry** | ✅ Fully working, always available | Operator-entered asking or sold prices, URL, date, location, condition, shipping, notes |
-| **eBay Browse API** | Implemented against the official API, but **not verified end-to-end** in this build (no credentials were available) | **Active listings only**, so every result is stored and shown as an **asking price**. Sold prices need eBay's Marketplace Insights API, which is restricted to approved partners and not used |
+| **eBay Browse API** | Implemented against the official API, but **not verified end-to-end** in this build (no credentials were available) | **Active listings only**, so every result is an **asking price**. Results arrive as **candidates to check** — never used for pricing until the operator selects them (search rank isn't proof of a match). Sold prices need eBay's Marketplace Insights API, which is partner-restricted and not used |
 | **Web search (Tavily / Serper)** | Implemented, optional, **not verified end-to-end** (no key) | Research **leads** only. The price type is `unknown`, and a lead is excluded from pricing until the operator confirms the price and marks it asking or sold |
 | **Facebook Marketplace** | Manual comparable source | No public API. Paste the listing URL and price with Add Comparable |
 | **Research links** | ✅ Working | eBay sold, eBay active, Marketplace and Google searches for the AI's suggested search terms, opened in your own browser |
 
-Asking and sold prices are never mixed. Each comparable carries a badge; the rules engine discounts asking prices; warnings appear when no sold prices exist; and CSV and reports label every comparable ASKING or SOLD.
+Asking and sold prices are never mixed. Each comparable carries a C-number and a badge; the add form has no default (you must pick Sold or Asking); comparables you entered can be fully edited. "Use for pricing" (your selection) and "Used in the current suggestion" (what the recommendation actually relied on, with the reason for anything set aside) are shown separately. The research box has an editable query from the start, even before analysis. CSV and reports label every comparable with its C-number and ASKING or SOLD.
 
 To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/`, label `price_type` honestly, and register it in `src/lib/comps/index.ts`.
 
@@ -222,12 +256,13 @@ To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/
 ## Testing
 
 ```bash
-npm test          # 51 unit/integration tests
-npm run test:e2e  # 6 Playwright tests (desktop + mobile)
+npm test          # 67 unit/integration tests
+npm run test:e2e  # 14 Playwright tests (desktop + phone)
 ```
 
 - **Unit / integration (Vitest).** Covers AI output validation and normalization, pricing schema and guardrails, asking-vs-sold handling, evidence grading, status transitions, CSV escaping and formula-injection protection, tag logic, and sale stats. Service tests run against the real local repository and photo pipeline: idempotent creation, failure then retry without duplicates, operator edits surviving re-analysis, abstention with zero comparables, and approval that keeps both prices. The Anthropic provider is tested against a **local fake API server**, which checks request shape, structured-output parsing, reference mapping and error mapping.
-- **End-to-end (Playwright).** Runs against a production build with `AI_PROVIDER=mock` and an isolated data directory. No paid APIs are called. It covers the full completion workflow (3 photos → draft → 2 manual comparables → recommendation → price override → approve → refresh → tags → CSV → report/PDF), failure and retry, uncertain pricing, rapid capture plus keyboard batch review, the demo seed, and a phone-sized flow. Every test fails on any browser console error.
+- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: Home (no redirect, links, empty and existing-sales states); the full workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen. Tests fail on any browser console error.
+- **Mock-provider test hooks:** a quick label containing `[slow]` makes analysis take ~3 s; `[stall-once]` makes the first analysis of an item hang for 25 s.
 
 ---
 
@@ -248,7 +283,15 @@ npm run test:e2e  # 6 Playwright tests (desktop + mobile)
 - **Without an API key,** the offline analyzer doesn't recognize anything in photos (it's labeled as such).
 - **HEIC from iPhone:** Safari converts to JPEG on upload. Raw HEIC files may be rejected with instructions.
 - **Background analysis** depends on the server process (or Vercel `waitUntil`) staying alive. If a run is interrupted, the item stays "Analyzing" until it is considered stale (3 minutes), then Retry works. A durable queue is recommended next.
-- **Dollars only** (USD formatting).
+- **Dollars only.** Non-USD comparables are excluded rather than converted.
+- **Not authenticated.** See the warning at the top: restrict access before exposing real data.
+- **Printing:** the app records that printing was *requested* (the print dialog opened), not that it completed.
+
+---
+
+## Branding
+
+The logo is an "EA" monogram shaped like a house: the A's angled strokes and crossbar form the roof, and the E's stem and arms form the house. It lives in `src/components/brand/logo.tsx` (`LogoMark`, `LogoLockup`, `Logo`), with static copies in `public/brand/` (icon and horizontal, green and white) and the favicon in `src/app/icon.svg` (white mark on a deep-green tile). Keep the path data in sync if you change it.
 
 ---
 

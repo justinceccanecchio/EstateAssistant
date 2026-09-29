@@ -20,6 +20,8 @@ export const env = {
   appUrl: (process.env.APP_URL?.trim() || "http://localhost:3000").replace(/\/$/, ""),
   dataDir: process.env.DATA_DIR?.trim() || (process.env.VERCEL ? "/tmp/estate-assistant-data" : ".data"),
   demoSeed: process.env.DEMO_SEED?.trim() !== "false",
+  /** How long an analysis may run before the UI offers Retry (default 3 minutes; lowered in tests). */
+  analysisStaleMs: Math.max(2000, Number(process.env.ANALYSIS_STALE_MS) || 3 * 60 * 1000),
 };
 
 export const isSupabaseConfigured = () => Boolean(env.supabaseUrl && env.supabaseServiceKey);

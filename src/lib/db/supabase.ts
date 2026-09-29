@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityEntry, AnalysisRun, Comparable, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { NotFoundError, type NewItem, type Repository } from "./repository";
+import { NotFoundError, PhotoLimitError, type NewItem, type Repository } from "./repository";
 import { DEFAULT_WORKSPACE_NAME } from "../auth/context";
 
 /**
@@ -108,13 +108,42 @@ export class SupabaseRepository implements Repository {
     void _id;
     return this.one<Item>(this.client.from("items").update(rest).eq("id", itemId).select().single(), "update item");
   }
+  async claimAnalysisRun(itemId: string, runId: string, startedAt: string, staleBefore: string) {
+    // Conditional update = atomic claim: only one concurrent request can match.
+    return this.maybe<Item>(
+      this.client
+        .from("items")
+        .update({
+          status: "analyzing",
+          ai_status: "queued",
+          ai_stage: "queued",
+          ai_error: null,
+          current_analysis_run_id: runId,
+          analysis_started_at: startedAt,
+        })
+        .eq("id", itemId)
+        .neq("status", "approved")
+        .or(`ai_status.not.in.(queued,running),analysis_started_at.is.null,analysis_started_at.lt.${staleBefore}`)
+        .select()
+        .maybeSingle(),
+      "claim analysis",
+    );
+  }
+  updateItemIfRun(itemId: string, runId: string, patch: Partial<Item>) {
+    const { id: _id, ...rest } = patch;
+    void _id;
+    return this.maybe<Item>(
+      this.client.from("items").update(rest).eq("id", itemId).eq("current_analysis_run_id", runId).select().maybeSingle(),
+      "update item (run-guarded)",
+    );
+  }
   async deleteItem(itemId: string) {
     await this.exec(this.client.from("items").delete().eq("id", itemId), "delete item");
   }
 
   /* Photos */
   listPhotos(itemId: string) {
-    return this.many<ItemPhoto>(this.client.from("item_photos").select("*").eq("item_id", itemId).order("position"), "photos");
+    return this.many<ItemPhoto>(this.client.from("item_photos").select("*").eq("item_id", itemId).order("position").order("created_at"), "photos");
   }
   listSalePhotos(saleId: string) {
     return this.many<ItemPhoto>(this.client.from("item_photos").select("*").eq("sale_id", saleId).order("position"), "photos");
@@ -123,18 +152,27 @@ export class SupabaseRepository implements Repository {
     if (!isUuid(photoId)) return Promise.resolve(null);
     return this.maybe<ItemPhoto>(this.client.from("item_photos").select("*").eq("id", photoId).maybeSingle(), "photo");
   }
-  async addPhoto(photo: Parameters<Repository["addPhoto"]>[0]) {
-    let position = photo.position;
-    if (position == null) {
-      const existing = await this.listPhotos(photo.item_id);
-      position = existing.length ? Math.max(...existing.map((p) => p.position)) + 1 : 0;
+  async addPhoto(photo: Parameters<Repository["addPhoto"]>[0], maxPhotos: number) {
+    const existing = await this.listPhotos(photo.item_id);
+    if (photo.client_upload_id) {
+      const dup = existing.find((p) => p.client_upload_id === photo.client_upload_id);
+      if (dup) return { photo: dup, created: false };
     }
-    const rec = await this.one<ItemPhoto>(this.client.from("item_photos").insert({ ...photo, position }).select().single(), "add photo");
-    await this.exec(
-      this.client.from("items").update({ primary_photo_id: rec.id }).eq("id", photo.item_id).is("primary_photo_id", null),
-      "set primary photo",
-    );
-    return rec;
+    // A database trigger enforces the same limit under concurrent inserts.
+    if (existing.length >= maxPhotos) throw new PhotoLimitError(`An item can have up to ${maxPhotos} photos.`);
+    const position = photo.position ?? (existing.length ? Math.max(...existing.map((p) => p.position)) + 1 : 0);
+    const { data, error } = await this.client.from("item_photos").insert({ ...photo, position }).select().single();
+    if (error) {
+      if (/photo limit/i.test(error.message)) throw new PhotoLimitError(`An item can have up to ${maxPhotos} photos.`);
+      if (error.code === "23505" && photo.client_upload_id) {
+        const dup = (await this.listPhotos(photo.item_id)).find((p) => p.client_upload_id === photo.client_upload_id);
+        if (dup) return { photo: dup, created: false };
+      }
+      throw new DatabaseError(`add photo: ${error.message}`);
+    }
+    const ordered = await this.listPhotos(photo.item_id);
+    await this.exec(this.client.from("items").update({ primary_photo_id: ordered[0]?.id ?? null }).eq("id", photo.item_id), "set primary photo");
+    return { photo: data as ItemPhoto, created: true };
   }
   async setPhotoPositions(itemId: string, orderedIds: string[]) {
     await Promise.all(
@@ -159,13 +197,25 @@ export class SupabaseRepository implements Repository {
       "comparables",
     );
   }
-  addComparables(comps: Parameters<Repository["addComparables"]>[0]) {
-    if (!comps.length) return Promise.resolve([]);
-    return this.many<Comparable>(this.client.from("comparables").insert(comps).select(), "add comparables");
+  async addComparables(comps: Parameters<Repository["addComparables"]>[0]) {
+    if (!comps.length) return [];
+    const next = new Map<string, number>();
+    for (const itemId of new Set(comps.map((c) => c.item_id))) {
+      const existing = await this.listComparables(itemId);
+      next.set(itemId, existing.reduce((m, c) => Math.max(m, c.ref_number ?? 0), 0) + 1);
+    }
+    const rows = comps.map((c) => {
+      const ref = next.get(c.item_id)!;
+      next.set(c.item_id, ref + 1);
+      return { ...c, ref_number: ref };
+    });
+    return this.many<Comparable>(this.client.from("comparables").insert(rows).select(), "add comparables");
   }
   updateComparable(compId: string, patch: Partial<Comparable>) {
-    const { id: _id, ...rest } = patch;
+    const { id: _id, item_id: _item, ref_number: _ref, ...rest } = patch;
     void _id;
+    void _item;
+    void _ref;
     return this.one<Comparable>(this.client.from("comparables").update(rest).eq("id", compId).select().single(), "update comparable");
   }
   async deleteComparable(compId: string) {

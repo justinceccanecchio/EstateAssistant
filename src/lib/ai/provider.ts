@@ -12,6 +12,8 @@ export interface AnalyzeInput {
     operator_notes: string | null;
     quantity: number;
   };
+  /** For logging/testing hooks only; never sent to the model. */
+  itemId?: string;
 }
 
 export interface PriceInput {

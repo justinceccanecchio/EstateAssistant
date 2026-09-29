@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { ArrowLeft, CalendarDays, Camera, Download, ListChecks, MapPin, Printer } from "lucide-react";
 import { Inventory, type InventoryItem } from "@/components/sales/inventory";
+import { parseFilters } from "@/lib/inventory-filters";
+import { PrepSummary } from "@/components/sales/prep-summary";
 import { SaleDetailsEditor } from "@/components/sales/sale-details-editor";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
-import { Stat } from "@/components/ui/card";
 import { formatDateRange, formatMoney, saleLocation } from "@/lib/format";
 import { photoUrl } from "@/lib/photo-url";
 import { getSaleWorkspace } from "@/lib/queries";
@@ -21,9 +22,10 @@ export async function generateMetadata({ params }: PageProps<"/sales/[saleId]">)
   }
 }
 
-export default async function SalePage({ params }: PageProps<"/sales/[saleId]">) {
+export default async function SalePage({ params, searchParams }: PageProps<"/sales/[saleId]">) {
   const { saleId } = await params;
-  const { sale, items, primary, photoCounts, compCounts, stats } = await getSaleWorkspace(saleId);
+  const filters = parseFilters(await searchParams);
+  const { sale, items, primary, photoCounts, stale, stats } = await getSaleWorkspace(saleId);
   const inventory: InventoryItem[] = items.map((i) => ({
     id: i.id,
     item_number: i.item_number,
@@ -34,27 +36,25 @@ export default async function SalePage({ params }: PageProps<"/sales/[saleId]">)
     brand: i.brand,
     model: i.model,
     suggested_tag_price: i.suggested_tag_price,
-    suggested_low: i.suggested_low,
-    suggested_high: i.suggested_high,
     approved_price: i.approved_price,
     evidence_quality: i.evidence_quality,
     specialist_review: i.specialist_review,
     missing_information: i.missing_information,
-    ai_error: i.ai_error,
     created_at: i.created_at,
-    updated_at: i.updated_at,
     quantity: i.quantity,
+    location: i.location,
     photoUrl: primary[i.id] ? photoUrl(primary[i.id], "thumb") : null,
     photoCount: photoCounts[i.id] ?? 0,
-    compCount: compCounts[i.id] ?? 0,
+    pricingStale: stale[i.id] ?? false,
   }));
+  const outdated = inventory.filter((i) => i.pricingStale && i.status !== "approved").length;
   const location = saleLocation(sale);
   const base = `/sales/${sale.id}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24 sm:pb-0">
       <div>
-        <Link href="/dashboard" className="mb-3 inline-flex items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
+        <Link href="/dashboard" className="mb-2 inline-flex min-h-10 items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
           <ArrowLeft className="size-4" aria-hidden /> Sales
         </Link>
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
@@ -62,9 +62,7 @@ export default async function SalePage({ params }: PageProps<"/sales/[saleId]">)
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-semibold tracking-tight text-stone-900 sm:text-3xl">{sale.name}</h1>
               {sale.is_demo ? <Badge tone="violet">Demo data</Badge> : null}
-              <Badge tone={sale.status === "active" ? "brand" : "neutral"} className="capitalize">
-                {sale.status}
-              </Badge>
+              {sale.status !== "active" ? <Badge className="capitalize">{sale.status}</Badge> : null}
             </div>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-stone-600">
               <span className="inline-flex items-center gap-1.5">
@@ -82,60 +80,42 @@ export default async function SalePage({ params }: PageProps<"/sales/[saleId]">)
           </div>
           <div className="hidden flex-wrap gap-2 sm:flex xl:flex-nowrap">
             <ButtonLink href={`${base}/items/new`} size="lg" icon={<Camera className="size-5" aria-hidden />}>
-              Add Items
+              Add item
             </ButtonLink>
             <ButtonLink href={`${base}/review`} size="lg" variant="secondary" icon={<ListChecks className="size-5" aria-hidden />}>
-              Batch Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
-            </ButtonLink>
-            <ButtonLink href={`${base}/tags`} size="lg" variant="secondary" icon={<Printer className="size-5" aria-hidden />}>
-              Print Tags
-            </ButtonLink>
-            <ButtonLink href={`${base}/export`} size="lg" variant="secondary" icon={<Download className="size-5" aria-hidden />}>
-              Export
-            </ButtonLink>
-          </div>
-          {/* Mobile secondary actions */}
-          <div className="grid grid-cols-3 gap-2 sm:hidden">
-            <ButtonLink href={`${base}/review`} variant="secondary" size="sm" className="h-11">
               Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
             </ButtonLink>
-            <ButtonLink href={`${base}/tags`} variant="secondary" size="sm" className="h-11">
+            <ButtonLink href={`${base}/tags`} size="lg" variant="secondary" icon={<Printer className="size-5" aria-hidden />}>
               Tags
             </ButtonLink>
-            <ButtonLink href={`${base}/export`} variant="secondary" size="sm" className="h-11">
+            <ButtonLink href={`${base}/export`} size="lg" variant="secondary" icon={<Download className="size-5" aria-hidden />}>
               Export
             </ButtonLink>
           </div>
         </div>
       </div>
 
-      <section aria-label="Sale metrics" className="grid grid-cols-3 gap-2 sm:gap-3 md:grid-cols-5">
-        <Stat label="Items" value={stats.total} hint={stats.analyzing ? `${stats.analyzing} analyzing` : undefined} />
-        <Stat label="Needs review" value={stats.needsReview} hint={stats.errors ? `${stats.errors} failed` : undefined} />
-        <div className="hidden md:block">
-          <Stat label="Approved" value={stats.approved} />
-        </div>
-        <div className="hidden md:block">
-          <Stat label="Avg approved price" value={formatMoney(stats.averageApprovedPrice)} />
-        </div>
-        <Stat label="Approved value" value={formatMoney(stats.approvedValue)} hint={<span className="md:hidden">{stats.approved} approved</span>} />
-      </section>
-      {stats.aiPriceCompared > 0 || stats.medianReviewMinutes != null ? (
-        <p className="-mt-3 hidden text-xs text-stone-500 sm:block">
-          {stats.aiPriceCompared > 0
-            ? `You changed the AI-suggested price on ${stats.aiPriceChanged} of ${stats.aiPriceCompared} approved items with a suggestion.`
-            : null}{" "}
-          {stats.medianReviewMinutes != null ? `Median time from AI draft to approval: ${formatMinutes(stats.medianReviewMinutes)}.` : null}
+      <PrepSummary saleId={sale.id} stats={stats} outdated={outdated} />
+
+      {stats.approved ? (
+        <p className="-mt-3 text-xs text-stone-500">
+          {stats.approved} approved · average {formatMoney(stats.averageApprovedPrice)}
+          {stats.aiPriceCompared > 0 ? ` · you changed the suggested price on ${stats.aiPriceChanged} of ${stats.aiPriceCompared}` : ""}
+          {stats.medianReviewMinutes != null ? ` · median ${formatMinutes(stats.medianReviewMinutes)} from AI draft to approval` : ""}
         </p>
       ) : null}
 
-      <Inventory saleId={sale.id} items={inventory} />
+      <Inventory saleId={sale.id} items={inventory} initialFilters={filters} />
 
-      {/* Sticky mobile primary action */}
-      <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 p-3 backdrop-blur sm:hidden">
-        <ButtonLink href={`${base}/items/new`} size="lg" className="w-full" icon={<Camera className="size-5" aria-hidden />}>
-          Add Items
-        </ButtonLink>
+      <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:hidden">
+        <div className="flex gap-2">
+          <ButtonLink href={`${base}/items/new`} size="lg" className="flex-1" icon={<Camera className="size-5" aria-hidden />}>
+            Add item
+          </ButtonLink>
+          <ButtonLink href={`${base}/review`} size="lg" variant="secondary">
+            Review{stats.needsReview ? ` (${stats.needsReview})` : ""}
+          </ButtonLink>
+        </div>
       </div>
     </div>
   );

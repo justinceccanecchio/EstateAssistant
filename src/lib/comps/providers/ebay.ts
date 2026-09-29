@@ -93,6 +93,7 @@ export const ebayProvider: ComparableProvider = {
         image_url: sanitizeUrl(s.image?.imageUrl),
         price_type: "asking", // Browse API = active listings only
         price: s.price ? Number(s.price.value) : null,
+        // Kept as returned; non-USD listings are excluded from USD pricing (no conversion).
         currency: s.price?.currency ?? "USD",
         shipping: shipping != null ? Number(shipping) : null,
         buyer_premium: null,
@@ -102,7 +103,8 @@ export const ebayProvider: ComparableProvider = {
         notes: "Active eBay listing retrieved via the Browse API.",
         verified: false,
         match_score: Math.max(0.1, 1 - index * 0.08), // eBay "best match" rank, not a calibrated probability
-        included: true,
+        // Search rank is not proof of a match: the operator selects which listings to use.
+        included: false,
         external_id: s.itemId,
       };
     });

@@ -22,12 +22,20 @@ export interface NewItem {
   quick_label?: string | null;
   operator_notes?: string | null;
   quantity?: number;
+  location?: string | null;
   is_demo?: boolean;
 }
 
 export type ItemPatch = Partial<Omit<Item, "id" | "sale_id" | "workspace_id" | "item_number" | "created_at">>;
-export type NewPhoto = Omit<ItemPhoto, "id" | "created_at" | "position"> & { id?: string; position?: number };
-export type NewComparable = Omit<Comparable, "id" | "created_at">;
+export type NewPhoto = Omit<ItemPhoto, "id" | "created_at" | "position" | "client_upload_id"> & {
+  id?: string;
+  position?: number;
+  client_upload_id?: string | null;
+};
+/** ref_number is assigned by the repository (next C-number for the item). */
+export type NewComparable = Omit<Comparable, "id" | "created_at" | "ref_number">;
+
+export class PhotoLimitError extends Error {}
 
 /**
  * Persistence boundary. Two implementations exist: Supabase (production)
@@ -55,12 +63,24 @@ export interface Repository {
   /** Atomically assigns the next item number. Idempotent on (sale_id, client_request_id). */
   createItem(input: NewItem): Promise<{ item: Item; created: boolean }>;
   updateItem(itemId: string, patch: ItemPatch): Promise<Item>;
+  /**
+   * Atomically start an analysis run: succeeds only if no other run is in
+   * flight (or the in-flight run started before staleBefore) and the item is
+   * not approved. Returns the updated item, or null if the claim was lost.
+   */
+  claimAnalysisRun(itemId: string, runId: string, startedAt: string, staleBefore: string): Promise<Item | null>;
+  /** Update only if the item's current analysis run is still runId (else null: superseded). */
+  updateItemIfRun(itemId: string, runId: string, patch: ItemPatch): Promise<Item | null>;
   deleteItem(itemId: string): Promise<void>;
 
   listPhotos(itemId: string): Promise<ItemPhoto[]>;
   listSalePhotos(saleId: string): Promise<ItemPhoto[]>;
   getPhoto(photoId: string): Promise<ItemPhoto | null>;
-  addPhoto(photo: NewPhoto): Promise<ItemPhoto>;
+  /**
+   * Insert a photo. Idempotent on (item_id, client_upload_id); throws
+   * PhotoLimitError when the item already has maxPhotos photos.
+   */
+  addPhoto(photo: NewPhoto, maxPhotos: number): Promise<{ photo: ItemPhoto; created: boolean }>;
   setPhotoPositions(itemId: string, orderedIds: string[]): Promise<void>;
   deletePhoto(photoId: string): Promise<void>;
 
@@ -99,6 +119,9 @@ export function defaultItemFields(input: NewItem, itemNumber: number, id: string
     current_analysis_run_id: null,
     analysis_started_at: null,
     ai_completed_at: null,
+    ai_stage: null,
+    analysis_photo_ids: null,
+    analyzed_photo_ids: [],
     quick_label: input.quick_label ?? null,
     title: null,
     category: null,
@@ -112,6 +135,7 @@ export function defaultItemFields(input: NewItem, itemNumber: number, id: string
     functional_status: "unknown",
     quantity: input.quantity ?? 1,
     is_group: (input.quantity ?? 1) > 1,
+    location: input.location ?? null,
     operator_notes: input.operator_notes ?? null,
     ai_notes: null,
     identification_evidence: [],
@@ -130,10 +154,14 @@ export function defaultItemFields(input: NewItem, itemNumber: number, id: string
     pricing_rationale: null,
     pricing_warnings: [],
     latest_pricing_run_id: null,
+    pricing_fingerprint: null,
+    pricing_inputs: null,
+    draft_price: null,
     approved_price: null,
     approved_at: null,
     ai_price_at_approval: null,
     price_changed_by_operator: null,
+    approval_record: null,
     edit_count: 0,
     primary_photo_id: null,
     is_demo: input.is_demo ?? false,

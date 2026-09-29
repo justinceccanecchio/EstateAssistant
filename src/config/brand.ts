@@ -5,8 +5,7 @@
 export const brand = {
   name: "EstateAssistant",
   shortName: "EstateAssistant",
-  logoText: "EA",
-  tagline: "Prepare estate sales faster.",
+  tagline: "Prepare your next estate sale.",
   description:
     "Turn item photos into organized inventory, researched pricing suggestions, and printable price tags—with the final decision always in your hands.",
   disclaimer:

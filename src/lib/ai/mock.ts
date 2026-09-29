@@ -17,6 +17,23 @@ const KEYWORD_CATEGORIES: [RegExp, (typeof CATEGORIES)[number]][] = [
 ];
 
 /**
+ * Deterministic test hooks (mock provider only), triggered by the quick label:
+ *  "[slow]"       → analysis takes ~3 s (to observe the Analyzing state)
+ *  "[stall-once]" → the first analysis of an item hangs for 25 s (to exercise
+ *                   stalled-run retry and superseded-result handling)
+ */
+const stalledOnce = new Set<string>();
+async function testingDelay(input: AnalyzeInput) {
+  const label = input.hints.quick_label ?? "";
+  if (label.includes("[slow]")) await sleep(3000);
+  if (label.includes("[stall-once]") && input.itemId && !stalledOnce.has(input.itemId)) {
+    stalledOnce.add(input.itemId);
+    await sleep(25_000);
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
  * Deterministic offline provider used for automated tests and for demos
  * without an API key. It performs NO image recognition: it builds a clearly
  * labeled placeholder draft from the operator's quick label.
@@ -27,7 +44,8 @@ export class MockProvider implements AiProvider {
 
   async analyzeItem(input: AnalyzeInput): Promise<AiResult<AnalysisOutput>> {
     if (!input.images.length) throw new AiError("no_photos");
-    const label = input.hints.quick_label?.trim() || null;
+    await testingDelay(input);
+    const label = input.hints.quick_label?.replace(/\[(slow|stall-once)\]/g, "").trim() || null;
     const category = (label && KEYWORD_CATEGORIES.find(([re]) => re.test(label))?.[1]) || "Other";
     const risky = category === "Art & Decor" || category === "Jewelry & Watches";
     const title = label ? label.charAt(0).toUpperCase() + label.slice(1) : "Unidentified item";

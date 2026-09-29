@@ -8,6 +8,7 @@ import { CONDITION_LABELS, formatDateRange, formatMoney, formatRange, itemNumber
 import { photoUrl } from "@/lib/photo-url";
 import { primaryPhotos, requireSale } from "@/lib/queries";
 import { STATUS_LABELS } from "@/lib/status";
+import { isPricingStale } from "@/lib/pricing/fingerprint";
 import type { Comparable } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
   const sp = await searchParams;
   const evidence = sp.type === "evidence";
   const notes = sp.notes === "1";
+  const showRoom = sp.room === "1";
   const sale = await requireSale(saleId);
   const repo = await getRepo();
   const [items, photos, comps] = await Promise.all([repo.listItems(sale.id), repo.listSalePhotos(sale.id), repo.listSaleComparables(sale.id)]);
@@ -34,7 +36,7 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
         <Link href={`/sales/${sale.id}/export`} className="mb-3 inline-flex items-center gap-1.5 text-sm text-stone-600 hover:text-stone-900">
           <ArrowLeft className="size-4" aria-hidden /> Export
         </Link>
-        <ReportToolbar saleId={sale.id} evidence={evidence} notes={notes} count={listed.length} />
+        <ReportToolbar saleId={sale.id} evidence={evidence} notes={notes} room={showRoom} count={listed.length} />
       </div>
 
       <article className="mt-4 rounded-xl bg-white p-6 shadow-sm ring-1 ring-stone-200 print:p-0 print:shadow-none print:ring-0 sm:p-10">
@@ -84,7 +86,9 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
                       <p className="shrink-0 text-lg font-semibold tabular-nums">{i.status === "approved" ? formatMoney(i.approved_price) : "—"}</p>
                     </div>
                     <p className="text-sm text-stone-600">
-                      {[i.category, i.brand, i.model, i.condition !== "unknown" ? CONDITION_LABELS[i.condition] : null, i.quantity > 1 ? `Qty ${i.quantity}` : null].filter(Boolean).join(" · ")}
+                      {[showRoom && i.location ? `Room: ${i.location}` : null, i.category, i.brand, i.model, i.condition !== "unknown" ? CONDITION_LABELS[i.condition] : null, i.quantity > 1 ? `Set of ${i.quantity} (one price)` : null]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </p>
                     {i.description ? <p className="mt-1.5 text-sm leading-relaxed text-stone-700">{i.description}</p> : null}
                     {notes && i.operator_notes ? <p className="mt-1.5 text-sm italic text-stone-600">Internal note: {i.operator_notes}</p> : null}
@@ -97,7 +101,9 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
                           </span>
                           <span>
                             AI suggestion: <strong>{formatMoney(i.suggested_tag_price)}</strong> ({formatRange(i.suggested_low, i.suggested_high)})
+                            {isPricingStale(i, itemComps) ? <strong className="ml-1 text-amber-800">— out of date</strong> : null}
                           </span>
+                          {i.approval_record ? <span>Price basis: <strong>{i.approval_record.price_basis === "operator" ? "operator-set" : "suggestion"}</strong></span> : null}
                           <span>
                             Operator price: <strong>{formatMoney(i.approved_price)}</strong>
                             {i.price_changed_by_operator ? " (changed)" : ""}
@@ -127,12 +133,12 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
                               {itemComps.map((c) => (
                                 <tr key={c.id} className="border-t border-stone-200 align-top">
                                   <td className="py-1 pr-2">
-                                    {c.source_name}
+                                    <span className="font-mono">C{c.ref_number}</span> {c.source_name}
                                     {c.source_type === "demo_fixture" ? " (demo)" : ""}
                                   </td>
                                   <td className="py-1 pr-2 uppercase">{c.price_type}</td>
                                   <td className="py-1 pr-2 tabular-nums">
-                                    {formatMoney(c.price)}
+                                    {c.currency === "USD" ? formatMoney(c.price) : `${c.price} ${c.currency} (not used)`}
                                     {c.shipping != null ? ` +${formatMoney(c.shipping)} ship` : ""}
                                   </td>
                                   <td className="py-1 pr-2">

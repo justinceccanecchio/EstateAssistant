@@ -1,4 +1,5 @@
 import { CONDITION_LABELS, FUNCTIONAL_LABELS, itemNumber } from "./format";
+import { isPricingStale } from "./pricing/fingerprint";
 import { STATUS_LABELS } from "./status";
 import type { Comparable, Item, Sale } from "./types";
 
@@ -31,6 +32,7 @@ export const INVENTORY_COLUMNS = [
   "Dimensions",
   "Quantity",
   "Grouped Item",
+  "Room",
   "Condition",
   "Functional Status",
   "Suggested Low",
@@ -38,6 +40,8 @@ export const INVENTORY_COLUMNS = [
   "AI Suggested Price",
   "Approved Price",
   "Operator Changed Price",
+  "Price Basis",
+  "Suggestion Outdated",
   "Evidence Quality",
   "Status",
   "Specialist Review",
@@ -55,9 +59,10 @@ export function describeComparable(c: Comparable): string {
     c.buyer_premium != null ? `+${c.buyer_premium} premium` : null,
   ].filter(Boolean);
   return [
+    `C${c.ref_number}`,
     `${c.source_name}${c.source_type === "demo_fixture" ? " [DEMO]" : ""}`,
     kind,
-    c.price != null ? `$${c.price}${extras.length ? ` (${extras.join(", ")})` : ""}` : "no price",
+    c.price != null ? `${c.currency === "USD" ? "$" : `${c.currency} `}${c.price}${extras.length ? ` (${extras.join(", ")})` : ""}` : "no price",
     `"${c.title}"`,
     c.url ?? null,
   ]
@@ -67,11 +72,10 @@ export function describeComparable(c: Comparable): string {
 
 export function buildInventoryCsv(sale: Pick<Sale, "name">, items: Item[], comparables: Comparable[]): string {
   void sale;
+  const allByItem = new Map<string, Comparable[]>();
+  for (const c of comparables) allByItem.set(c.item_id, [...(allByItem.get(c.item_id) ?? []), c]);
   const compsByItem = new Map<string, Comparable[]>();
-  for (const c of comparables) {
-    if (!c.included) continue;
-    compsByItem.set(c.item_id, [...(compsByItem.get(c.item_id) ?? []), c]);
-  }
+  for (const [id, list] of allByItem) compsByItem.set(id, list.filter((c) => c.included).sort((a, b) => a.ref_number - b.ref_number));
   const rows: Cell[][] = [[...INVENTORY_COLUMNS]];
   for (const i of [...items].sort((a, b) => a.item_number - b.item_number)) {
     const comps = compsByItem.get(i.id) ?? [];
@@ -86,6 +90,7 @@ export function buildInventoryCsv(sale: Pick<Sale, "name">, items: Item[], compa
       i.dimensions,
       i.quantity,
       i.is_group,
+      i.location,
       CONDITION_LABELS[i.condition],
       FUNCTIONAL_LABELS[i.functional_status],
       i.suggested_low,
@@ -93,6 +98,8 @@ export function buildInventoryCsv(sale: Pick<Sale, "name">, items: Item[], compa
       i.suggested_tag_price,
       i.approved_price,
       i.price_changed_by_operator,
+      i.approval_record ? (i.approval_record.price_basis === "operator" ? "Operator-set" : "Suggestion") : null,
+      isPricingStale(i, allByItem.get(i.id) ?? []),
       i.evidence_quality,
       STATUS_LABELS[i.status],
       i.specialist_review,

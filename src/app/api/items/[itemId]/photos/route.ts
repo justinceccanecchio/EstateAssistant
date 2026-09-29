@@ -24,10 +24,20 @@ export async function POST(req: Request, ctx: RouteContext<"/api/items/[itemId]/
     }
     const file = form.get("file");
     if (!(file instanceof File)) throw new UploadError("No photo was attached.");
-    const photo = await savePhoto(item, { buffer: Buffer.from(await file.arrayBuffer()), type: file.type, name: file.name });
-    const repo = await getRepo();
-    await repo.logActivity({ workspace_id: item.workspace_id, sale_id: item.sale_id, item_id: item.id, type: "photo_uploaded", message: "Photo uploaded", metadata: { photo_id: photo.id } });
-    return Response.json({ photo }, { status: 201 });
+    const clientUploadId = String(form.get("client_upload_id") ?? "").slice(0, 100) || null;
+    const positionHint = Number(form.get("position"));
+    const { photo, created } = await savePhoto(item, {
+      buffer: Buffer.from(await file.arrayBuffer()),
+      type: file.type,
+      name: file.name,
+      clientUploadId,
+      position: Number.isSafeInteger(positionHint) && positionHint >= 0 ? positionHint : null,
+    });
+    if (created) {
+      const repo = await getRepo();
+      await repo.logActivity({ workspace_id: item.workspace_id, sale_id: item.sale_id, item_id: item.id, type: "photo_uploaded", message: "Photo uploaded", metadata: { photo_id: photo.id } });
+    }
+    return Response.json({ photo, created }, { status: created ? 201 : 200 });
   });
 }
 

@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 const control =
@@ -21,19 +21,30 @@ export function Select({ className, ...props }: ComponentProps<"select">) {
 }
 
 export function Field({ label, htmlFor, hint, error, children, className, badge }: { label: ReactNode; htmlFor: string; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string; badge?: ReactNode }) {
+  const describedBy = error ? `${htmlFor}-error` : hint ? `${htmlFor}-hint` : undefined;
+  // Associate help/error text with the control for screen readers.
+  const control =
+    isValidElement(children) && describedBy
+      ? cloneElement(children as ReactElement<Record<string, unknown>>, {
+          "aria-describedby": describedBy,
+          ...(error ? { "aria-invalid": true } : {}),
+        })
+      : children;
   return (
     <div className={className}>
       <Label htmlFor={htmlFor}>
         {label}
         {badge}
       </Label>
-      {children}
+      {control}
       {error ? (
-        <p className="mt-1 text-sm text-red-700" role="alert">
+        <p id={`${htmlFor}-error`} className="mt-1 text-sm text-red-700" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="mt-1 text-xs text-stone-500">{hint}</p>
+        <p id={`${htmlFor}-hint`} className="mt-1 text-xs text-stone-500">
+          {hint}
+        </p>
       ) : null}
     </div>
   );

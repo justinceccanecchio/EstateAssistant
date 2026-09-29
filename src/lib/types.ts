@@ -12,6 +12,8 @@ export type ItemStatus =
   | "error"; // analysis failed – photos and item are saved, retry available
 
 export type AiStatus = "idle" | "queued" | "running" | "succeeded" | "failed";
+/** Which step of the analysis pipeline is running (for status display). */
+export type AiStage = "queued" | "reading_photos" | "finding_comparables" | "pricing";
 
 export type Condition = "new" | "excellent" | "good" | "fair" | "poor" | "for_parts" | "unknown";
 export type FunctionalStatus = "working" | "not_working" | "untested" | "unknown" | "not_applicable";
@@ -74,6 +76,11 @@ export interface Item {
   current_analysis_run_id: string | null;
   analysis_started_at: string | null;
   ai_completed_at: string | null;
+  ai_stage: AiStage | null;
+  /** Photos the operator chose for AI analysis (null = first photos in order, up to the limit). */
+  analysis_photo_ids: string[] | null;
+  /** Photos actually sent in the last successful analysis. */
+  analyzed_photo_ids: string[];
 
   quick_label: string | null; // optional hint typed at capture time
   title: string | null;
@@ -88,6 +95,8 @@ export interface Item {
   functional_status: FunctionalStatus;
   quantity: number;
   is_group: boolean;
+  /** Optional room / area in the house, for finding the physical item. */
+  location: string | null;
   operator_notes: string | null;
   ai_notes: string | null;
 
@@ -110,12 +119,20 @@ export interface Item {
   pricing_rationale: string | null;
   pricing_warnings: string[];
   latest_pricing_run_id: string | null;
+  /** Fingerprint of the pricing inputs when the latest suggestion was made (for staleness). */
+  pricing_fingerprint: string | null;
+  /** Snapshot of the pricing inputs behind the latest suggestion, used to explain what changed. */
+  pricing_inputs: PricingInputs | null;
 
+  /** Operator-entered price not yet approved (kept across navigation, never overwritten by suggestions). */
+  draft_price: number | null;
   approved_price: number | null;
   approved_at: string | null;
   /** AI tag price at the moment of approval, for AI-vs-operator comparison. */
   ai_price_at_approval: number | null;
   price_changed_by_operator: boolean | null;
+  /** How the approval was made (acknowledged checks, price basis, snapshot of approved content). */
+  approval_record: ApprovalRecord | null;
   edit_count: number;
 
   primary_photo_id: string | null;
@@ -136,12 +153,39 @@ export interface ItemPhoto {
   size_bytes: number | null;
   position: number;
   original_filename: string | null;
+  /** Client-generated id so a retried upload never creates a duplicate. */
+  client_upload_id: string | null;
   created_at: string;
+}
+
+export interface PricingInputs {
+  item: Record<string, string | number | boolean | null>;
+  comparables: { id: string; ref: number; price: number | null; price_type: PriceType; currency: string; included: boolean; shipping: number | null; buyer_premium: number | null; title: string }[];
+}
+
+export interface ApprovalRecord {
+  approved_at: string;
+  price: number;
+  /** "suggestion" when the approved price equals a current suggestion; otherwise operator-set. */
+  price_basis: "suggestion" | "operator";
+  suggestion_outdated: boolean;
+  acknowledged: string[];
+  pricing_run_id: string | null;
+  snapshot: {
+    title: string | null;
+    description: string | null;
+    condition: Condition;
+    functional_status: FunctionalStatus;
+    quantity: number;
+    used_comparable_ids: string[];
+  };
 }
 
 export interface Comparable {
   id: string;
   item_id: string;
+  /** Stable per-item reference number shown as C1, C2… */
+  ref_number: number;
   source_name: string; // e.g. "eBay", "Facebook Marketplace", "Local auction"
   source_type: ComparableSourceType;
   retrieval_method: string; // "manual_entry" | "ebay_browse_api" | "web_search:tavily" | "demo_fixture"
@@ -192,6 +236,9 @@ export interface PricingRun {
   prompt_version: string;
   status: "succeeded" | "failed";
   comparable_ids: string[];
+  input_fingerprint: string | null;
+  /** Copy of the comparables as they were when this recommendation was made. */
+  evidence: EvidenceSnapshot[];
   output: PricingOutput | null;
   error: string | null;
   latency_ms: number | null;
@@ -199,6 +246,24 @@ export interface PricingRun {
   output_tokens: number | null;
   estimated_cost_usd: number | null;
   created_at: string;
+}
+
+export interface EvidenceSnapshot {
+  id: string;
+  ref: number;
+  source_name: string;
+  source_type: ComparableSourceType;
+  title: string;
+  url: string | null;
+  price_type: PriceType;
+  price: number | null;
+  currency: string;
+  shipping: number | null;
+  buyer_premium: number | null;
+  condition: string | null;
+  selected: boolean;
+  used: boolean;
+  excluded_reason: string | null;
 }
 
 export interface ItemRevision {
@@ -226,6 +291,7 @@ export interface ExportRecord {
   id: string;
   sale_id: string;
   type: "csv" | "report_pdf" | "report_print" | "tags" | "evidence_report";
+  /** For print exports: this records that printing was requested, not that it completed. */
   item_count: number;
   created_at: string;
 }

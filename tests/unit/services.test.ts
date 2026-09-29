@@ -137,7 +137,7 @@ describe("pricing and approval", () => {
     expect(pricing.suggested_tag_price).toBeNull();
     expect(pricing.rationale).toMatch(/More comparable information is needed/);
     expect(priced.status).toBe("needs_review");
-    const approved = await svc.approveItem(ctx, item.id, { approved_price: 12 });
+    const approved = await svc.approveItem(ctx, item.id, { approved_price: 12, acknowledged: ["missing_info"] });
     expect(approved.status).toBe("approved");
     expect(approved.approved_price).toBe(12);
     expect(approved.price_changed_by_operator).toBeNull(); // no AI price to compare
@@ -155,7 +155,7 @@ describe("pricing and approval", () => {
     expect(pricing.suggested_tag_price).toBeGreaterThan(0);
     expect(pricing.relevant_comp_ids.sort()).toEqual(comps.map((c) => c.id).sort());
 
-    const approved = await svc.approveItem(ctx, item.id, { approved_price: pricing.suggested_tag_price! - 5 });
+    const approved = await svc.approveItem(ctx, item.id, { approved_price: pricing.suggested_tag_price! - 5, acknowledged: ["missing_info"] });
     expect(approved.ai_price_at_approval).toBe(pricing.suggested_tag_price);
     expect(approved.approved_price).toBe(pricing.suggested_tag_price! - 5);
     expect(approved.price_changed_by_operator).toBe(true);

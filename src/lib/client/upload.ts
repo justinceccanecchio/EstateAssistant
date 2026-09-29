@@ -29,7 +29,13 @@ export async function prepareImage(file: File): Promise<Blob> {
 }
 
 /** Upload with progress events (fetch has no upload progress). */
-export function uploadWithProgress<T>(url: string, blob: Blob, filename: string, onProgress: (fraction: number) => void): Promise<T> {
+export function uploadWithProgress<T>(
+  url: string,
+  blob: Blob,
+  filename: string,
+  fields: Record<string, string>,
+  onProgress: (fraction: number) => void,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
@@ -48,6 +54,7 @@ export function uploadWithProgress<T>(url: string, blob: Blob, filename: string,
     xhr.ontimeout = () => reject(new Error("Upload timed out — retry."));
     xhr.timeout = 120_000;
     const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
     form.append("file", blob, filename);
     xhr.send(form);
   });

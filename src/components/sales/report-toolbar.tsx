@@ -5,8 +5,8 @@ import { FileDown, Printer } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
-export function ReportToolbar({ saleId, evidence, notes, count }: { saleId: string; evidence: boolean; notes: boolean; count: number }) {
-  const q = (e: boolean, n: boolean) => `/sales/${saleId}/report?${new URLSearchParams({ type: e ? "evidence" : "inventory", notes: n ? "1" : "0" })}`;
+export function ReportToolbar({ saleId, evidence, notes, room, count }: { saleId: string; evidence: boolean; notes: boolean; room: boolean; count: number }) {
+  const q = (e: boolean, n: boolean, r = room) => `/sales/${saleId}/report?${new URLSearchParams({ type: e ? "evidence" : "inventory", notes: n ? "1" : "0", room: r ? "1" : "0" })}`;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl border border-stone-200 bg-white p-3">
       <div className="flex rounded-lg bg-stone-100 p-1" role="group" aria-label="Report type">
@@ -20,6 +20,10 @@ export function ReportToolbar({ saleId, evidence, notes, count }: { saleId: stri
       <Link href={q(evidence, !notes)} replace className="flex items-center gap-2 text-sm text-stone-700" role="checkbox" aria-checked={notes}>
         <span className={cn("grid size-4 place-items-center rounded border text-[10px]", notes ? "border-brand-600 bg-brand-600 text-white" : "border-stone-400")}>{notes ? "✓" : ""}</span>
         Include internal notes
+      </Link>
+      <Link href={q(evidence, notes, !room)} replace className="flex items-center gap-2 text-sm text-stone-700" role="checkbox" aria-checked={room}>
+        <span className={cn("grid size-4 place-items-center rounded border text-[10px]", room ? "border-brand-600 bg-brand-600 text-white" : "border-stone-400")}>{room ? "✓" : ""}</span>
+        Show rooms
       </Link>
       <div className="ml-auto flex gap-2">
         {!evidence ? (

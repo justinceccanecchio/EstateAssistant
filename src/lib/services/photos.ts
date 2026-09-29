@@ -5,10 +5,13 @@ import path from "node:path";
 import sharp from "sharp";
 import type { AiImage } from "../ai/provider";
 import { getRepo, getStorage } from "../db";
+import { PhotoLimitError } from "../db/repository";
 import type { Item, ItemPhoto } from "../types";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_PHOTOS_PER_ITEM = 24;
+/** Photos sent to the AI per analysis. The operator chooses which ones. */
+export const MAX_ANALYSIS_PHOTOS = 8;
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif"];
 const STORED_MAX_EDGE = 1600; // Claude vision works best at <= ~1568px on the long edge
 const THUMB_EDGE = 480;
@@ -51,32 +54,51 @@ export async function processUpload(buf: Buffer, declaredType: string) {
   return { full: full.data, width: full.info.width, height: full.info.height, thumb };
 }
 
-export async function savePhoto(item: Item, file: { buffer: Buffer; type: string; name: string | null }): Promise<ItemPhoto> {
+export async function savePhoto(
+  item: Item,
+  file: { buffer: Buffer; type: string; name: string | null; clientUploadId?: string | null; position?: number | null },
+): Promise<{ photo: ItemPhoto; created: boolean }> {
   const repo = await getRepo();
   const existing = await repo.listPhotos(item.id);
+  // A retried upload whose first attempt succeeded returns the saved photo instead of duplicating it.
+  if (file.clientUploadId) {
+    const dup = existing.find((p) => p.client_upload_id === file.clientUploadId);
+    if (dup) return { photo: dup, created: false };
+  }
   if (existing.length >= MAX_PHOTOS_PER_ITEM) throw new UploadError(`An item can have up to ${MAX_PHOTOS_PER_ITEM} photos.`);
   const processed = await processUpload(file.buffer, file.type);
   const id = randomUUID();
   const key = `${item.sale_id}/${item.id}/${id}.jpg`;
   const thumbKey = `${item.sale_id}/${item.id}/${id}_thumb.jpg`;
   const storage = getStorage();
-  await storage.put(key, processed.full, "image/jpeg");
-  await storage.put(thumbKey, processed.thumb, "image/jpeg");
   try {
-    return await repo.addPhoto({
-      id,
-      item_id: item.id,
-      sale_id: item.sale_id,
-      storage_path: key,
-      thumb_path: thumbKey,
-      content_type: "image/jpeg",
-      width: processed.width,
-      height: processed.height,
-      size_bytes: processed.full.byteLength,
-      original_filename: file.name?.slice(0, 200) ?? null,
-    });
+    await storage.put(key, processed.full, "image/jpeg");
+    await storage.put(thumbKey, processed.thumb, "image/jpeg");
+    const result = await repo.addPhoto(
+      {
+        id,
+        item_id: item.id,
+        sale_id: item.sale_id,
+        storage_path: key,
+        thumb_path: thumbKey,
+        content_type: "image/jpeg",
+        width: processed.width,
+        height: processed.height,
+        size_bytes: processed.full.byteLength,
+        original_filename: file.name?.slice(0, 200) ?? null,
+        client_upload_id: file.clientUploadId ?? null,
+        // Order follows the operator's selection, not network completion order.
+        position: file.position ?? undefined,
+      },
+      MAX_PHOTOS_PER_ITEM,
+    );
+    // Lost a race with an identical retry: drop our copy of the files.
+    if (!result.created) await storage.remove([key, thumbKey]).catch(() => undefined);
+    return result;
   } catch (err) {
+    // Partial failure (e.g. thumbnail or database write) leaves no orphaned files.
     await storage.remove([key, thumbKey]).catch(() => undefined);
+    if (err instanceof PhotoLimitError) throw new UploadError(err.message);
     throw err;
   }
 }

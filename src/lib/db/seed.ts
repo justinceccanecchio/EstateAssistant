@@ -1,5 +1,7 @@
 import { DEFAULT_WORKSPACE_ID } from "../auth/context";
-import type { AnalysisOutput, Comparable, Item, PricingOutput } from "../types";
+import { evidenceSnapshot } from "../pricing/engine";
+import { currentFingerprint, pricingInputs } from "../pricing/fingerprint";
+import type { AnalysisOutput, ApprovalRecord, Comparable, Item, PricingOutput } from "../types";
 import type { NewComparable, Repository } from "./repository";
 
 /**
@@ -11,6 +13,7 @@ type DemoComp = Pick<Comparable, "title" | "price_type" | "price" | "condition">
 
 interface DemoItem {
   label: string;
+  location: string;
   photos: string[];
   analysis: AnalysisOutput;
   functional_status?: Item["functional_status"];
@@ -31,6 +34,7 @@ const basis = (b: AnalysisOutput["field_basis"]["brand"], m = b, mat: AnalysisOu
 const DEMO_ITEMS: DemoItem[] = [
   {
     label: "cordless drill",
+    location: "Garage",
     photos: ["drill-1", "drill-2"],
     status: "approved",
     functional_status: "working",
@@ -83,6 +87,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "brass lamp",
+    location: "Living room",
     photos: ["lamp-1", "lamp-2"],
     status: "approved",
     functional_status: "untested",
@@ -125,6 +130,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "stand mixer",
+    location: "Kitchen",
     photos: ["mixer-1", "mixer-2", "mixer-3"],
     status: "ready",
     analysis: {
@@ -173,6 +179,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "dining chairs",
+    location: "Dining room",
     photos: ["chairs-1", "chairs-2"],
     status: "needs_review",
     analysis: {
@@ -217,6 +224,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "side table",
+    location: "Living room",
     photos: ["table-1", "table-2"],
     status: "needs_review",
     analysis: {
@@ -247,6 +255,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "ceramic serving set",
+    location: "Kitchen",
     photos: ["ceramics-1"],
     status: "approved",
     functional_status: "not_applicable",
@@ -289,6 +298,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "landscape painting",
+    location: "Hallway",
     photos: ["painting-1", "painting-2"],
     status: "needs_review",
     analysis: {
@@ -322,6 +332,7 @@ const DEMO_ITEMS: DemoItem[] = [
   },
   {
     label: "kitchen utensils box lot",
+    location: "Kitchen",
     photos: ["utensils-1"],
     status: "draft",
     analysis: null as unknown as AnalysisOutput,
@@ -355,9 +366,11 @@ export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKS
       client_request_id: `demo-${sale.id}-${index}`,
       quick_label: d.label,
       is_demo: true,
+      location: d.location,
     });
+    const photoIds: string[] = [];
     for (const p of d.photos) {
-      await repo.addPhoto({
+      const { photo } = await repo.addPhoto({
         item_id: item.id,
         sale_id: sale.id,
         storage_path: `demo/${p}.svg`,
@@ -367,7 +380,8 @@ export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKS
         height: 600,
         size_bytes: null,
         original_filename: `${p}.svg`,
-      });
+      }, 24);
+      photoIds.push(photo.id);
     }
     if (!d.analysis) {
       await repo.logActivity({ workspace_id: workspaceId, sale_id: sale.id, item_id: item.id, type: "item_created", message: "Demo item created (not yet analyzed)", metadata: {} });
@@ -418,25 +432,6 @@ export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKS
     }));
     const created = await repo.addComparables(comps);
 
-    let pricingRunId: string | null = null;
-    if (d.pricing) {
-      const run = await repo.insertPricingRun({
-        item_id: item.id,
-        provider: "demo_fixture",
-        model: null,
-        prompt_version: "demo",
-        status: "succeeded",
-        comparable_ids: created.map((c) => c.id),
-        output: { ...d.pricing, relevant_comp_ids: created.map((c) => c.id), excluded_comp_ids: [] },
-        error: null,
-        latency_ms: null,
-        input_tokens: null,
-        output_tokens: null,
-        estimated_cost_usd: null,
-      });
-      pricingRunId = run.id;
-    }
-
     const approved = d.status === "approved" && d.approved_price != null;
     const aiSource = approved ? "ai_accepted" : "ai";
     await repo.updateItem(item.id, {
@@ -474,12 +469,60 @@ export async function seedDemoSale(repo: Repository, workspaceId = DEFAULT_WORKS
       evidence_quality: d.pricing?.evidence_quality ?? "insufficient",
       pricing_rationale: d.pricing?.rationale ?? "More comparable information is needed before a supported price recommendation can be made.",
       pricing_warnings: d.pricing?.warnings ?? ["No usable comparable prices yet."],
-      latest_pricing_run_id: pricingRunId,
       approved_price: approved ? d.approved_price! : null,
       approved_at: approved ? new Date(t0 + index * 600_000 + 25 * 60_000).toISOString() : null,
       ai_price_at_approval: approved ? (d.pricing?.suggested_tag_price ?? null) : null,
       price_changed_by_operator: approved && d.pricing ? d.approved_price !== d.pricing.suggested_tag_price : null,
       edit_count: approved && d.pricing && d.approved_price !== d.pricing.suggested_tag_price ? 1 : 0,
+    });
+
+    // Record the demo recommendation with the same freshness data real runs get.
+    const seeded = (await repo.getItem(item.id))!;
+    const fp = currentFingerprint(seeded, created);
+    const output = d.pricing
+      ? { ...d.pricing, relevant_comp_ids: created.map((c) => c.id), excluded_comp_ids: [] }
+      : { suggested_low: null, suggested_high: null, suggested_tag_price: null, evidence_quality: "insufficient" as const, rationale: seeded.pricing_rationale ?? "", relevant_comp_ids: [], excluded_comp_ids: [], important_differences: [], missing_information: seeded.missing_information, specialist_review_recommended: seeded.specialist_review, warnings: seeded.pricing_warnings };
+    const run = await repo.insertPricingRun({
+      item_id: item.id,
+      provider: "demo_fixture",
+      model: null,
+      prompt_version: "demo",
+      status: "succeeded",
+      comparable_ids: created.map((c) => c.id),
+      input_fingerprint: fp,
+      evidence: evidenceSnapshot(created, output),
+      output,
+      error: null,
+      latency_ms: null,
+      input_tokens: null,
+      output_tokens: null,
+      estimated_cost_usd: null,
+    });
+    const approval: ApprovalRecord | null =
+      approved && d.approved_price != null
+        ? {
+            approved_at: seeded.approved_at!,
+            price: d.approved_price,
+            price_basis: d.pricing && d.approved_price === d.pricing.suggested_tag_price ? "suggestion" : "operator",
+            suggestion_outdated: false,
+            acknowledged: seeded.missing_information.length ? ["missing_info"] : [],
+            pricing_run_id: run.id,
+            snapshot: {
+              title: seeded.title,
+              description: seeded.description,
+              condition: seeded.condition,
+              functional_status: seeded.functional_status,
+              quantity: seeded.quantity,
+              used_comparable_ids: created.map((c) => c.id),
+            },
+          }
+        : null;
+    await repo.updateItem(item.id, {
+      latest_pricing_run_id: run.id,
+      pricing_fingerprint: fp,
+      pricing_inputs: pricingInputs(seeded, created),
+      approval_record: approval,
+      analyzed_photo_ids: photoIds,
     });
     await repo.logActivity({
       workspace_id: workspaceId,

@@ -16,6 +16,7 @@ export function makeComp(over: Partial<Comparable> = {}): Comparable {
   n += 1;
   return {
     id: `comp-${n}`,
+    ref_number: n,
     item_id: "item-1",
     source_name: "eBay",
     source_type: "manual",

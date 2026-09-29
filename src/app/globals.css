@@ -27,6 +27,11 @@ body {
   color: var(--color-ink);
 }
 
+/* Fieldsets default to min-content width, which can push content off narrow phones. */
+fieldset {
+  min-width: 0;
+}
+
 /* Visible, consistent keyboard focus everywhere. */
 :focus-visible {
   outline: 2px solid var(--color-brand-600);
@@ -102,5 +107,17 @@ body {
   }
   .report-item {
     break-inside: avoid;
+  }
+}
+
+/* Honor reduced-motion preferences. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

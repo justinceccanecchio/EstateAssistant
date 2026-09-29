@@ -19,9 +19,15 @@ export async function GET(req: Request, ctx: RouteContext<"/api/sales/[saleId]/i
   return handle(async () => {
     const { saleId } = await ctx.params;
     const sale = await loadSale(await getRequestContext(), saleId);
-    const ids = new URL(req.url).searchParams.get("ids")?.split(",").filter(Boolean);
+    const params = new URL(req.url).searchParams;
+    const ids = params.get("ids")?.split(",").filter(Boolean);
     const repo = await getRepo();
-    const items = (await repo.listItems(sale.id)).filter((i) => !ids || ids.includes(i.id));
+    let items = (await repo.listItems(sale.id)).filter((i) => !ids || ids.includes(i.id));
+    // ?recent=1 → the latest items created in the last 12 hours (restores capture progress after a refresh).
+    if (params.get("recent")) {
+      const since = new Date(Date.now() - 12 * 3600_000).toISOString();
+      items = items.filter((i) => i.created_at >= since).sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, 12);
+    }
     return {
       items: items.map((i) => ({
         id: i.id,

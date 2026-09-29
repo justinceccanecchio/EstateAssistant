@@ -3,11 +3,11 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ActivityEntry, AnalysisRun, Comparable, ExportRecord, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { defaultItemFields, NotFoundError, type NewItem, type Repository } from "./repository";
+import { defaultItemFields, NotFoundError, PhotoLimitError, type NewItem, type Repository } from "./repository";
 import { DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME } from "../auth/context";
 
 interface LocalData {
-  version: 1;
+  version: 1 | 2;
   workspaces: Workspace[];
   sales: Sale[];
   items: Item[];
@@ -22,7 +22,7 @@ interface LocalData {
 
 function emptyData(): LocalData {
   return {
-    version: 1,
+    version: 2,
     workspaces: [],
     sales: [],
     items: [],
@@ -58,7 +58,7 @@ export class LocalRepository implements Repository {
     try {
       const stat = await fs.stat(this.file);
       if (this.cache && this.cache.mtimeMs === stat.mtimeMs) return this.cache.data;
-      const data = JSON.parse(await fs.readFile(this.file, "utf8")) as LocalData;
+      const data = upgrade(JSON.parse(await fs.readFile(this.file, "utf8")) as LocalData);
       this.cache = { mtimeMs: stat.mtimeMs, data };
       return data;
     } catch (err) {
@@ -207,6 +207,32 @@ export class LocalRepository implements Repository {
       return item;
     });
   }
+  claimAnalysisRun(itemId: string, runId: string, startedAt: string, staleBefore: string) {
+    return this.mutate((d) => {
+      const item = d.items.find((i) => i.id === itemId);
+      if (!item) throw new NotFoundError("Item not found");
+      const inFlight = (item.ai_status === "queued" || item.ai_status === "running") && (item.analysis_started_at ?? "") >= staleBefore;
+      if (inFlight || item.status === "approved") return null;
+      Object.assign(item, {
+        status: "analyzing",
+        ai_status: "queued",
+        ai_stage: "queued",
+        ai_error: null,
+        current_analysis_run_id: runId,
+        analysis_started_at: startedAt,
+        updated_at: now(),
+      } satisfies Partial<Item>);
+      return item;
+    });
+  }
+  updateItemIfRun(itemId: string, runId: string, patch: Partial<Item>) {
+    return this.mutate((d) => {
+      const item = d.items.find((i) => i.id === itemId);
+      if (!item || item.current_analysis_run_id !== runId) return null;
+      Object.assign(item, patch, { id: item.id, updated_at: now() });
+      return item;
+    });
+  }
   deleteItem(itemId: string) {
     return this.mutate((d) => {
       d.items = d.items.filter((i) => i.id !== itemId);
@@ -217,27 +243,37 @@ export class LocalRepository implements Repository {
 
   /* Photos */
   listPhotos(itemId: string) {
-    return this.query((d) => d.item_photos.filter((p) => p.item_id === itemId).sort((a, b) => a.position - b.position));
+    return this.query((d) => d.item_photos.filter((p) => p.item_id === itemId).sort(byPosition));
   }
   listSalePhotos(saleId: string) {
-    return this.query((d) => d.item_photos.filter((p) => p.sale_id === saleId).sort((a, b) => a.position - b.position));
+    return this.query((d) => d.item_photos.filter((p) => p.sale_id === saleId).sort(byPosition));
   }
   getPhoto(photoId: string) {
     return this.query((d) => d.item_photos.find((p) => p.id === photoId) ?? null);
   }
-  addPhoto(photo: Parameters<Repository["addPhoto"]>[0]) {
+  addPhoto(photo: Parameters<Repository["addPhoto"]>[0], maxPhotos: number) {
     return this.mutate((d) => {
       const siblings = d.item_photos.filter((p) => p.item_id === photo.item_id);
+      if (photo.client_upload_id) {
+        const existing = siblings.find((p) => p.client_upload_id === photo.client_upload_id);
+        if (existing) return { photo: existing, created: false };
+      }
+      if (siblings.length >= maxPhotos) throw new PhotoLimitError(`An item can have up to ${maxPhotos} photos.`);
       const rec: ItemPhoto = {
         ...photo,
+        client_upload_id: photo.client_upload_id ?? null,
         id: photo.id ?? randomUUID(),
         position: photo.position ?? (siblings.length ? Math.max(...siblings.map((p) => p.position)) + 1 : 0),
         created_at: now(),
       };
       d.item_photos.push(rec);
       const item = d.items.find((i) => i.id === photo.item_id);
-      if (item && !item.primary_photo_id) item.primary_photo_id = rec.id;
-      return rec;
+      if (item) {
+        // Primary is always the first photo in order, regardless of upload completion order.
+        const ordered = [...siblings, rec].sort(byPosition);
+        item.primary_photo_id = ordered[0].id;
+      }
+      return { photo: rec, created: true };
     });
   }
   setPhotoPositions(itemId: string, orderedIds: string[]) {
@@ -266,8 +302,13 @@ export class LocalRepository implements Repository {
   }
   addComparables(comps: Parameters<Repository["addComparables"]>[0]) {
     return this.mutate((d) => {
-      const created = comps.map((c) => ({ ...c, id: randomUUID(), created_at: now() }));
-      d.comparables.push(...created);
+      const created: Comparable[] = [];
+      for (const c of comps) {
+        const refs = d.comparables.filter((x) => x.item_id === c.item_id).map((x) => x.ref_number);
+        const rec: Comparable = { ...c, ref_number: refs.length ? Math.max(...refs) + 1 : 1, id: randomUUID(), created_at: now() };
+        d.comparables.push(rec);
+        created.push(rec);
+      }
       return created;
     });
   }
@@ -275,7 +316,7 @@ export class LocalRepository implements Repository {
     return this.mutate((d) => {
       const c = d.comparables.find((x) => x.id === compId);
       if (!c) throw new NotFoundError("Comparable not found");
-      Object.assign(c, patch, { id: c.id });
+      Object.assign(c, patch, { id: c.id, item_id: c.item_id, ref_number: c.ref_number });
       return c;
     });
   }
@@ -343,6 +384,41 @@ export class LocalRepository implements Repository {
       d.exports.push({ ...rec, id: randomUUID(), created_at: now() });
     });
   }
+}
+
+function byPosition(a: ItemPhoto, b: ItemPhoto) {
+  return a.position - b.position || (a.created_at < b.created_at ? -1 : 1);
+}
+
+/** Bring older data files up to the current shape without losing anything. */
+function upgrade(d: LocalData): LocalData {
+  if (d.version === 2) return d;
+  for (const i of d.items) {
+    const x = i as Partial<Item> & Item;
+    x.ai_stage ??= null;
+    x.analysis_photo_ids ??= null;
+    x.analyzed_photo_ids ??= [];
+    x.location ??= null;
+    x.pricing_fingerprint ??= null;
+    x.pricing_inputs ??= null;
+    x.draft_price ??= null;
+    x.approval_record ??= null;
+  }
+  for (const p of d.item_photos) p.client_upload_id ??= null;
+  const counters = new Map<string, number>();
+  for (const c of [...d.comparables].sort((a, b) => (a.created_at < b.created_at ? -1 : 1))) {
+    if (typeof c.ref_number !== "number") {
+      const n = (counters.get(c.item_id) ?? 0) + 1;
+      counters.set(c.item_id, n);
+      c.ref_number = n;
+    }
+  }
+  for (const r of d.pricing_runs) {
+    r.input_fingerprint ??= null;
+    r.evidence ??= [];
+  }
+  d.version = 2;
+  return d;
 }
 
 function byDesc<K extends string>(key: K) {

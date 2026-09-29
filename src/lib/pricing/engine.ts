@@ -10,10 +10,23 @@
  * price, and abstain when there is nothing to go on.
  */
 import { roundTagPrice } from "../format";
-import type { Comparable, EvidenceQuality, Item, PricingOutput } from "../types";
+import type { Comparable, EvidenceQuality, EvidenceSnapshot, Item, PricingOutput } from "../types";
 
 export const INSUFFICIENT_MESSAGE =
   "More comparable information is needed before a supported price recommendation can be made.";
+
+/**
+ * PROTOTYPE ASSUMPTIONS — rough rules of thumb, not validated market data.
+ * Shown to operators so they can judge the numbers themselves.
+ */
+export const PRICING_ASSUMPTIONS = [
+  "Asking prices are counted at about 80% because listings usually sell for less than asking.",
+  "Condition adjusts the market figure (e.g. fair ≈ 75%, poor ≈ 50%, unknown ≈ 85%).",
+  "Estate-sale tags target roughly 55–85% of the market figure so items sell during a short sale.",
+  "Only US-dollar prices are used. Shipping and buyer's premiums are shown but not added.",
+];
+
+export const PRICING_CURRENCY = "USD";
 
 /** Asking prices typically overstate what items actually sell for. */
 export const ASKING_TO_MARKET_FACTOR = 0.8;
@@ -42,7 +55,9 @@ export interface ComparableAssessment {
 /** Decide whether a comparable can contribute to a price, and as what kind of evidence. */
 export function assessComparable(comp: Comparable): ComparableAssessment {
   const kind: CompClass = comp.price_type;
-  if (!comp.included) return { comp, kind, usable: false, reason: "Excluded by operator" };
+  if ((comp.currency || PRICING_CURRENCY).toUpperCase() !== PRICING_CURRENCY)
+    return { comp, kind, usable: false, reason: `Priced in ${comp.currency}, not US dollars — not used (no currency conversion)` };
+  if (!comp.included) return { comp, kind, usable: false, reason: "Not selected for pricing" };
   if (comp.price == null || !(comp.price > 0)) return { comp, kind, usable: false, reason: "No price recorded" };
   if (kind === "unknown")
     return { comp, kind, usable: false, reason: "Price type unknown — mark it as asking or sold to use it" };
@@ -55,6 +70,7 @@ export interface CompSummary {
   sold: ComparableAssessment[];
   asking: ComparableAssessment[];
   unknownType: number;
+  nonUsd: number;
   demoOnly: boolean;
   withShipping: number;
   withPremium: number;
@@ -69,6 +85,7 @@ export function summarizeComparables(comps: Comparable[]): CompSummary {
     sold: usable.filter((a) => a.kind === "sold"),
     asking: usable.filter((a) => a.kind === "asking"),
     unknownType: assessed.filter((a) => a.comp.included && a.kind === "unknown").length,
+    nonUsd: comps.filter((c) => (c.currency || PRICING_CURRENCY).toUpperCase() !== PRICING_CURRENCY).length,
     demoOnly: usable.length > 0 && usable.every((a) => a.comp.source_type === "demo_fixture"),
     withShipping: usable.filter((a) => (a.comp.shipping ?? 0) > 0).length,
     withPremium: usable.filter((a) => (a.comp.buyer_premium ?? 0) > 0).length,
@@ -109,6 +126,8 @@ export function evidenceWarnings(item: Pick<Item, "condition" | "functional_stat
     warnings.push(
       `${summary.unknownType} comparable${summary.unknownType === 1 ? " has" : "s have"} an unknown price type and ${summary.unknownType === 1 ? "was" : "were"} not used.`,
     );
+  if (summary.nonUsd > 0)
+    warnings.push(`${summary.nonUsd} comparable${summary.nonUsd === 1 ? " is" : "s are"} not in US dollars and ${summary.nonUsd === 1 ? "was" : "were"} not used.`);
   if (item.condition === "unknown") warnings.push("Condition could not be confirmed.");
   if (item.functional_status === "unknown" || item.functional_status === "untested") {
     if (/electronic|appliance|tool/i.test(item.category ?? "")) warnings.push("Operation not tested.");
@@ -129,7 +148,8 @@ export function evidenceWarnings(item: Pick<Item, "condition" | "functional_stat
 export function rulesRecommendation(item: Item, comps: Comparable[]): PricingOutput {
   const summary = summarizeComparables(comps);
   const warnings = evidenceWarnings(item, summary);
-  const quality = gradeEvidence(summary);
+  let quality = gradeEvidence(summary);
+  if (summary.demoOnly) quality = capEvidence(quality, "weak");
 
   if (quality === "insufficient") {
     return insufficientResult(item, comps, warnings);
@@ -264,3 +284,32 @@ function round2(n: number) {
 function fmt(n: number) {
   return `$${Math.round(n).toLocaleString("en-US")}`;
 }
+
+/** Copy of the comparables at recommendation time, with used/unused flags and references. */
+export function evidenceSnapshot(comps: Comparable[], output: Pick<PricingOutput, "relevant_comp_ids">): EvidenceSnapshot[] {
+  const used = new Set(output.relevant_comp_ids);
+  return [...comps]
+    .sort((a, b) => a.ref_number - b.ref_number)
+    .map((c) => {
+      const a = assessComparable(c);
+      return {
+        id: c.id,
+        ref: c.ref_number,
+        source_name: c.source_name,
+        source_type: c.source_type,
+        title: c.title,
+        url: c.url,
+        price_type: c.price_type,
+        price: c.price,
+        currency: c.currency,
+        shipping: c.shipping,
+        buyer_premium: c.buyer_premium,
+        condition: c.condition,
+        selected: c.included,
+        used: used.has(c.id),
+        excluded_reason: used.has(c.id) ? null : (a.reason ?? (c.included ? "Judged not comparable by the recommendation" : null)),
+      };
+    });
+}
+
+export const compRef = (n: number) => `C${n}`;

@@ -42,12 +42,31 @@ export function reviewStatusFor(item: Pick<Item, "specialist_review" | "suggeste
 
 /** Analysis runs older than this are treated as abandoned and may be retried. */
 export const STALE_ANALYSIS_MS = 3 * 60 * 1000;
+/** After this long the UI tells the operator analysis is slower than usual. */
+export const SLOW_ANALYSIS_MS = 45 * 1000;
 
-export function isAnalysisInFlight(item: Pick<Item, "ai_status" | "analysis_started_at">, now = Date.now()): boolean {
+export function isAnalysisInFlight(item: Pick<Item, "ai_status" | "analysis_started_at">, now = Date.now(), staleMs = STALE_ANALYSIS_MS): boolean {
   if (item.ai_status !== "queued" && item.ai_status !== "running") return false;
   if (!item.analysis_started_at) return false;
-  return now - new Date(item.analysis_started_at).getTime() < STALE_ANALYSIS_MS;
+  return now - new Date(item.analysis_started_at).getTime() < staleMs;
 }
+
+/** Elapsed-time-aware analysis state for display. */
+export function analysisTiming(
+  item: Pick<Item, "status" | "analysis_started_at">,
+  now = Date.now(),
+  staleMs = STALE_ANALYSIS_MS,
+): "none" | "running" | "slow" | "stalled" {
+  if (item.status !== "analyzing") return "none";
+  const started = item.analysis_started_at ? new Date(item.analysis_started_at).getTime() : now;
+  const elapsed = now - started;
+  if (elapsed >= staleMs) return "stalled";
+  if (elapsed >= Math.min(SLOW_ANALYSIS_MS, staleMs / 2)) return "slow";
+  return "running";
+}
+
+/** Items the operator can act on in batch review (analyzing items are listed separately). */
+export const isActionable = (s: ItemStatus) => s === "needs_review" || s === "ready" || s === "error" || s === "draft";
 
 export const STATUS_LABELS: Record<ItemStatus, string> = {
   draft: "Draft",
