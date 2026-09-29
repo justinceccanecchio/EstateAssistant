@@ -148,12 +148,16 @@ src/
   lib/
     types.ts, schemas.ts     ← domain types + Zod schemas (AI output, pricing, requests)
     status.ts                ← item status machine
-    auth/context.ts          ← current workspace (single demo workspace; auth hook point)
+    auth/                    ← sessions (context.ts, session.ts), scrypt/token crypto, role permissions
+    billing/                 ← plan entitlements, usage/allowance checks, Stripe checkout/portal/webhooks
+    estimates.ts             ← pure estimate math (sell-through, day discounts, commission, fees)
+    import-grouping.ts, csv-import.ts ← bulk photo grouping and spreadsheet import
     db/
       repository.ts          ← Repository interface (the persistence boundary)
       supabase.ts            ← Supabase implementation (service role, server only)
       local.ts               ← JSON-file implementation (demo mode, atomic writes)
-      seed.ts                ← demo sale (via the Repository interface; works for both)
+      seed.ts                ← "Maple Street" sample sale
+      seed-company.ts, demo-catalog.ts ← demo company, users, illustrated catalog, sold history, 2,000-item sale
     storage/                 ← photo storage: Supabase Storage (private bucket) or local disk
     ai/
       provider.ts            ← AiProvider interface, error codes, cost estimates
@@ -168,20 +172,26 @@ src/
       searchLinks.ts         ← research links opened in the operator's own browser
     pricing/engine.ts        ← evidence grading, rules engine, AI guardrails, warnings
     services/items.ts        ← orchestration: create, edit+revisions, analyze, comps, price, approve
+    services/queue.ts        ← durable analysis job queue (claim, lease, retry, per-company concurrency)
+    services/accounts.ts     ← sign-up, sign-in, magic links, invites, members
+    services/bulk.ts, estimates.ts, selling.ts, settlement.ts, history.ts
     services/photos.ts       ← upload validation + normalization (sharp)
-    csv.ts, tags.ts, stats.ts, pdf/inventory-report.tsx
-  app/(app)/…                ← operator pages;  app/api/… ← route handlers
+    csv.ts, tags.ts, stats.ts, pdf/ (inventory, estimate, settlement reports)
+  proxy.ts                   ← optimistic signed-out redirect (real checks are server-side)
+  app/(home), (marketing), (auth) ← homepage, marketing pages, sign-in/up
+  app/(app)/…                ← company pages;  app/api/… ← route handlers
 supabase/migrations/         ← SQL schema
 tests/unit, tests/e2e        ← Vitest + Playwright
 ```
 
 ### Data model
 
-Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, then `20261001000000_ux_reliability.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, then `20261010000000_company_platform.sql`):
 
 | Table | Purpose |
 | --- | --- |
-| `workspaces` | Owner of all data (single demo workspace today); settings |
+| `workspaces` | A company: plan, subscription status, trial end, billing period, Stripe ids, overage switch, settings (commission, default fees, estimate assumptions, report wording) |
+| `users`, `memberships`, `sessions`, `invites`, `login_tokens` | Accounts, company membership with role, session and one-time token hashes (never raw tokens) |
 | `sales` | Sale info, status, `next_item_number` counter |
 | `items` | One sellable lot (single object or a group). Readable `item_number` per sale; unique `client_request_id` for idempotent creation. AI draft snapshot (`ai_draft`), field provenance (`field_sources`, `field_basis`), `location` (room), `draft_price`, analysis photo selection (`analysis_photo_ids`, `analyzed_photo_ids`), pipeline `ai_stage`, pricing freshness (`pricing_fingerprint`, `pricing_inputs`), approved fields, `approval_record`, `ai_price_at_approval`, `price_changed_by_operator`, `edit_count`, timestamps |
 | `item_photos` | Many photos per item, ordered by `position`; the first is primary; `client_upload_id` for idempotent uploads |
@@ -191,8 +201,15 @@ Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`,
 | `item_revisions` | Field-level history (`old_value`, `new_value`, source `ai` / `operator`). Nothing is overwritten silently |
 | `activity_log` | Human-readable history ("Operator changed price from $60 to $50", "Price tags printed") |
 | `exports` | CSV / PDF / print events |
+| `analysis_jobs` | Durable analysis queue: status, attempts, `run_after`, lease (`locked_until`); one active job per item |
+| `usage_events` | Billable item analyses and AI cost, per company and period |
+| `item_sales` | Sale-day transactions: quantity, tag and sold price, discount, payment, day, seller, void |
+| `bulk_lots` | Leftovers grouped as bulk sale / buyout / donation / consignment, with amount received |
+| `import_photos`, `rough_entries`, `demo_requests` | Import staging, walkthrough guesses ("about 200 books, $1–$3"), marketing demo requests |
 
-**Reliability rules.** Item creation is idempotent: a repeated `client_request_id` returns the same item via the atomic `create_item()` SQL function. Every analysis ends in a reviewable draft or an explicit `error` state. A retry updates the same item. An in-flight analysis can't be started twice (atomic claim), and runs older than `ANALYSIS_STALE_MS` (default 3 minutes) can be retried. A superseded run's results are discarded at every stage. Re-analysis never overwrites fields the operator has edited.
+Sales also carry `mode` (full / walkthrough), `client_name`, commission and fee overrides, estimate assumptions, `analysis_paused` and room assignments. Items also carry `represents_count` (walkthrough), `assigned_to`, `sell_status`, `quantity_sold`, `hold`, `bulk_lot_id` and edit presence.
+
+**Reliability rules.** Item creation is idempotent: a repeated `client_request_id` returns the same item via the atomic `create_item()` SQL function. Every analysis ends in a reviewable draft or an explicit `error` state. A retry updates the same item. An in-flight analysis can't be started twice (atomic claim), and runs older than `ANALYSIS_STALE_MS` (default 5 minutes) can be retried. A superseded run's results are discarded at every stage. Re-analysis never overwrites fields the operator has edited.
 
 **AI-vs-operator records.** The AI title and description live in `items.ai_draft` and `ai_analysis_runs.output`; the final values live in the item. The AI price lives in `pricing_runs` and `ai_price_at_approval`; the final price is `approved_price`. Timestamps (`ai_completed_at`, `approved_at`) and `edit_count` support later evaluation.
 
@@ -205,7 +222,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | Variable | Purpose |
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Enable Supabase. Without them the app uses local demo storage. The service-role key is only used server-side |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Not used yet; reserved for adding Supabase Auth |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Not used (auth is app-managed; the browser never talks to Supabase) |
 | `ANTHROPIC_API_KEY` | Enables Claude vision analysis and AI pricing |
 | `ANTHROPIC_MODEL` | Default `claude-opus-5` |
 | `ANTHROPIC_EFFORT` | `low` / `medium` (default) / `high` |
@@ -215,16 +232,21 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `SEARCH_PROVIDER`, `SEARCH_API_KEY` | Optional web search: `tavily` or `serper` |
 | `APP_URL` | Base URL used in tag QR codes |
 | `DATA_DIR`, `DEMO_SEED` | Local demo storage location; auto-seed toggle |
-| `ANALYSIS_STALE_MS` | How long an analysis may run before Retry is offered (default 180000) |
+| `ANALYSIS_STALE_MS`, `QUEUE_WORKERS` | Job lease / Retry threshold (default 300000 ms); parallel queue workers per server (default 4) |
+| `CRON_SECRET` | Protects `GET /api/queue/tick` (Vercel Cron) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Email for invites and magic links (demo mode shows links on screen instead) |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe billing (use test-mode keys) |
+| `STRIPE_PRICE_PROFESSIONAL`, `STRIPE_PRICE_BUSINESS`, `STRIPE_PRICE_OVERAGE`, `STRIPE_METER_EVENT` | Stripe price ids and the overage meter event name |
+| `PLATFORM_ADMIN_EMAILS` | Emails that can open `/admin` |
 
 ---
 
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run both migrations in order (SQL editor, or `supabase link` then `supabase db push`). They create the tables, the `create_item()` function, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the second migration.
+2. Run the three migrations in order (SQL editor, or `supabase link` then `supabase db push`). They create the tables, the `create_item()`, `reserve_item_numbers()` and `claim_next_job()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
-4. Optional: seed the demo sale with `npm run db:seed`, or click **Load demo sale** on the empty dashboard.
+4. Optional: seed the demo company with `npm run db:seed` (its one-click sign-in only works in local demo mode, so on Supabase create your own company at `/signup`).
 5. Open **Settings** and use **Test connection** to confirm.
 
 Photos are served through `/api/photos/[id]` after an ownership check, so the bucket never needs to be public.
