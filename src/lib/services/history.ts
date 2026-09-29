@@ -1,5 +1,6 @@
 import "server-only";
 import type { ProviderComparable } from "../comps/types";
+import { isSampleSale } from "../company-totals";
 import { getRepo } from "../db";
 import { CONDITION_LABELS, formatDate } from "../format";
 import type { Item } from "../types";
@@ -34,10 +35,16 @@ export function similarity(item: Pick<Item, "title" | "category" | "brand" | "mo
  */
 export async function findHistoryComparables(item: Item, terms: string[], limit: number): Promise<ProviderComparable[]> {
   const repo = await getRepo();
-  const records = (await repo.selectRows("item_sales", { match: { org_id: item.workspace_id } })).filter((r) => !r.voided_at && r.sale_id !== item.sale_id);
-  if (!records.length) return [];
-  const pastItems = new Map((await repo.listWorkspaceItems(item.workspace_id)).map((i) => [i.id, i]));
+  const company = await repo.getWorkspace(item.workspace_id);
+  const companyIsDemo = company?.is_demo ?? false;
   const sales = new Map((await repo.listSales(item.workspace_id)).map((s) => [s.id, s]));
+  // Sample sales never become evidence for a real company. Inside the demo company they're shown, labeled as sample.
+  const records = (await repo.selectRows("item_sales", { match: { org_id: item.workspace_id } })).filter((r) => {
+    const sale = sales.get(r.sale_id);
+    return !r.voided_at && r.sale_id !== item.sale_id && !!sale && (companyIsDemo || !isSampleSale(sale, false));
+  });
+  if (!records.length) return [];
+  const pastItems = new Map((await repo.listWorkspaceItems(item.workspace_id)).filter((i) => companyIsDemo || !i.is_demo).map((i) => [i.id, i]));
   const scored = records
     .map((r) => ({ r, past: pastItems.get(r.item_id) }))
     .filter((x): x is { r: (typeof records)[number]; past: Item } => Boolean(x.past))
@@ -58,8 +65,9 @@ export async function findHistoryComparables(item: Item, terms: string[], limit:
   return picked.map(({ r, past }): ProviderComparable => {
     const sale = sales.get(r.sale_id);
     const qtyNote = past.quantity > 1 ? `Sold ${r.quantity} of ${past.quantity}. ` : "";
+    const sample = companyIsDemo || !!sale?.is_demo;
     return {
-      source_name: `Your sale: ${sale?.name ?? "earlier sale"}`,
+      source_name: sample ? `Sample sale (demo): ${sale?.name ?? "earlier sale"}` : `Your sale: ${sale?.name ?? "earlier sale"}`,
       source_type: "company_history",
       retrieval_method: "company_history",
       title: past.title ?? past.quick_label ?? "Past item",
@@ -73,8 +81,8 @@ export async function findHistoryComparables(item: Item, terms: string[], limit:
       location: sale?.city ?? null,
       sale_date: r.sold_at.slice(0, 10),
       condition: past.condition !== "unknown" ? CONDITION_LABELS[past.condition] : null,
-      notes: `${qtyNote}Sold on day ${r.sale_day}${r.discount_pct ? ` at ${Math.round(r.discount_pct)}% off` : ""} (tag ${"$"}${r.list_price}) on ${formatDate(r.sold_at)}.`,
-      verified: true,
+      notes: `${sample ? "SAMPLE DATA — not a real sale. " : ""}${qtyNote}Sold on day ${r.sale_day}${r.discount_pct ? ` at ${Math.round(r.discount_pct)}% off` : ""} (tag ${"$"}${r.list_price}) on ${formatDate(r.sold_at)}.`,
+      verified: !sample,
       match_score: null,
       included: false,
       external_id: `sale-record:${r.id}`,

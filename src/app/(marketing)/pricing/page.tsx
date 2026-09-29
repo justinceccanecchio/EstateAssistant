@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Check } from "lucide-react";
-import { OVERAGE, PLANS, PUBLIC_PLANS, TRIAL_DAYS } from "@/config/plans";
+import { OVERAGE, PLANS, PUBLIC_PLANS, SEPARATE_PRICING_ABOVE, TRIAL_DAYS } from "@/config/plans";
 import { ButtonLink } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
@@ -11,7 +11,7 @@ export default function PricingPage() {
     <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6">
       <h1 className="text-3xl font-semibold tracking-tight text-stone-900 sm:text-4xl">Pricing for estate sale companies</h1>
       <p className="mt-3 max-w-2xl text-lg text-stone-600">
-        Every plan starts with a {TRIAL_DAYS}-day free trial ({PLANS.trial.itemsPerPeriod} AI-analyzed items, no card). Manual pricing, estimates, selling and settlement are never metered—only AI photo analysis counts toward your allowance.
+        Every plan starts with a {TRIAL_DAYS}-day free trial ({PLANS.trial.itemsPerPeriod} AI-analyzed items, no card). Manual pricing, estimates, selling and settlement are never metered—an item counts toward your allowance each time the AI reads its photos (re-analyzing counts again).
       </p>
       <ul className="mt-10 grid gap-5 lg:grid-cols-3" data-testid="plans">
         {PUBLIC_PLANS.map((id) => {
@@ -46,16 +46,17 @@ export default function PricingPage() {
           );
         })}
       </ul>
-      <p className="mt-6 text-sm">
-        <Link href="/demo#cost" className="font-medium text-brand-700 hover:underline">
-          Work out your monthly cost with the calculator →
+      <p className="mt-6 text-stone-700" data-testid="pricing-statement">
+        Anything over 2,000 items per month will be priced separately.{" "}
+        <Link href="/contact" className="text-sm font-medium text-brand-700 hover:underline">
+          Ask for a custom quote
         </Link>
       </p>
       <div className="mt-10 grid gap-6 text-sm text-stone-600 sm:grid-cols-2">
         <div>
           <h2 className="font-semibold text-stone-900">What if we go over?</h2>
           <p className="mt-1">
-            You&apos;ll see usage as you go. Once the monthly allowance is used, new AI analysis pauses unless the owner turns on overage (${OVERAGE.priceUsd} per {OVERAGE.perItems} extra items, billed with your next invoice). Everything else keeps working.
+            You&apos;ll see usage as you go. Once the monthly allowance is used, new AI analysis pauses; everything else keeps working. On Professional, an owner can allow extra items at ${OVERAGE.priceUsd} per {OVERAGE.perItems}, up to {SEPARATE_PRICING_ABOVE.toLocaleString()} a month in total. Anything over {SEPARATE_PRICING_ABOVE.toLocaleString()} items per month is priced separately—we&apos;ll agree it with you first, never charge it automatically.
           </p>
         </div>
         <div>

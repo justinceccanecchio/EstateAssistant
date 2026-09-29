@@ -4,7 +4,6 @@ import { ButtonLink } from "@/components/ui/button";
 import { Card, Stat } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
-import { LoadDemoButton } from "@/components/sales/load-demo-button";
 import { formatDateRange, formatMoney, formatRelative, saleLocation } from "@/lib/format";
 import { getDashboard } from "@/lib/queries";
 
@@ -12,25 +11,28 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Sales" };
 
 export default async function DashboardPage() {
-  const { sales, totals, activeSales } = await getDashboard();
+  const { sales, sampleSales, totals, isDemoCompany } = await getDashboard();
 
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Sales</h1>
-          <p className="mt-1 text-sm text-stone-600">Your estate sales and what needs attention.</p>
+          <p className="mt-1 text-sm text-stone-600">{isDemoCompany ? "Sample sales in the demo company. None of this is real business activity." : "Your estate sales and what needs attention."}</p>
         </div>
         <ButtonLink href="/sales/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
           New Sale
         </ButtonLink>
       </div>
 
-      <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Active sales" value={activeSales} />
-        <Stat label="Items cataloged" value={totals.total} />
-        <Stat label="Needs review" value={totals.needsReview} hint={totals.analyzing ? `${totals.analyzing} analyzing` : undefined} />
-        <Stat label="Approved value" value={formatMoney(totals.approvedValue)} hint={`${totals.approved} approved item${totals.approved === 1 ? "" : "s"}`} />
+      <section aria-label={isDemoCompany ? "Sample totals" : "Summary"} className="space-y-2">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="dashboard-totals">
+          <Stat label={isDemoCompany ? "Sample sales" : "Sales"} value={<span data-testid="total-sales">{totals.sales}</span>} hint={totals.sales ? `${totals.activeSales} active` : undefined} />
+          <Stat label="Items" value={<span data-testid="total-items">{totals.items.toLocaleString()}</span>} hint={totals.needsReview ? `${totals.needsReview.toLocaleString()} to review` : undefined} />
+          <Stat label="Priced inventory" value={<span data-testid="total-priced">{formatMoney(totals.pricedInventory)}</span>} hint="Approved tag prices — not money collected" />
+          <Stat label="Sold revenue" value={<span data-testid="total-sold">{formatMoney(totals.soldRevenue)}</span>} hint={totals.soldTransactions ? `${totals.soldTransactions} recorded sale${totals.soldTransactions === 1 ? "" : "s"}` : "Recorded sale-day sales"} />
+        </div>
+        <p className="text-xs text-stone-500">Estimated proceeds for a sale are on its Estimate page. Only recorded sales count as sold revenue.</p>
       </section>
 
       {sales.length === 0 ? (
@@ -38,15 +40,17 @@ export default async function DashboardPage() {
           icon={<Store className="size-6" aria-hidden />}
           title="No sales yet"
           action={
-            <div className="flex flex-wrap justify-center gap-3">
-              <ButtonLink href="/sales/new" size="lg">
-                Start a Sale
+            <div className="flex flex-col items-center gap-3">
+              <ButtonLink href="/sales/new" size="lg" icon={<Plus className="size-5" aria-hidden />}>
+                Create your first sale
               </ButtonLink>
-              <LoadDemoButton />
+              <Link href="/demo-company" className="text-sm font-medium text-brand-700 hover:underline">
+                Or look around the demo company first
+              </Link>
             </div>
           }
         >
-          Create a sale for the house you&apos;re working, then start photographing items. Or load the demo sale to look around first.
+          Create a sale for the house you&apos;re working, then start photographing items.
         </EmptyState>
       ) : (
         <section aria-labelledby="sales-heading">
@@ -85,7 +89,7 @@ export default async function DashboardPage() {
                       <Metric label="Drafts" value={stats.draft + stats.analyzing} />
                       <Metric label="Needs review" value={stats.needsReview} highlight={stats.needsReview > 0} />
                       <Metric label="Approved" value={stats.approved} />
-                      <Metric label="Approved value" value={formatMoney(stats.approvedValue)} />
+                      <Metric label="Priced value" value={formatMoney(stats.approvedValue)} />
                       <Metric label="Updated" value={formatRelative(stats.lastUpdated && stats.lastUpdated > sale.updated_at ? stats.lastUpdated : sale.updated_at)} small />
                     </dl>
                   </Card>
@@ -95,6 +99,25 @@ export default async function DashboardPage() {
           </ul>
         </section>
       )}
+
+      {sampleSales.length ? (
+        <section aria-labelledby="sample-heading" className="rounded-xl border border-dashed border-violet-300 bg-violet-50/40 p-4">
+          <h2 id="sample-heading" className="text-sm font-semibold text-violet-900">
+            Sample sales — not counted in your totals
+          </h2>
+          <p className="mt-1 text-xs text-violet-900/80">Loaded as examples in an earlier version. They stay here for reference but never count as your business activity.</p>
+          <ul className="mt-2 space-y-1 text-sm">
+            {sampleSales.map(({ sale, stats }) => (
+              <li key={sale.id}>
+                <Link href={`/sales/${sale.id}`} className="font-medium text-violet-900 hover:underline">
+                  {sale.name}
+                </Link>{" "}
+                <span className="text-violet-900/70">· {stats.total} sample items</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }

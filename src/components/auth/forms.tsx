@@ -65,10 +65,9 @@ export function SignUpForm() {
   );
 }
 
-export function SignInForm({ demo }: { demo: boolean }) {
+export function SignInForm() {
   const pw = useSubmit("/api/auth/signin");
   const magic = useSubmit("/api/auth/magic");
-  const demoSubmit = useSubmit("/api/auth/demo");
   const [mode, setMode] = useState<"password" | "magic">("password");
   const [sent, setSent] = useState<{ demoLink: string | null } | null>(null);
 
@@ -95,7 +94,7 @@ export function SignInForm({ demo }: { demo: boolean }) {
           <p>If that email has an account, a sign-in link is on its way. It works once and expires in 15 minutes.</p>
           {sent.demoLink ? (
             <p className="mt-2">
-              <span className="font-medium">Demo mode (no email provider):</span>{" "}
+              <span className="font-medium">Local mode (no email provider):</span>{" "}
               <a href={sent.demoLink} className="break-all font-medium text-brand-700 underline">
                 open the sign-in link
               </a>
@@ -123,26 +122,12 @@ export function SignInForm({ demo }: { demo: boolean }) {
           </button>
         </form>
       )}
-      {demo ? (
-        <form onSubmit={(e) => demoSubmit.submit(e)} className="rounded-xl border border-dashed border-violet-300 bg-violet-50/60 p-4">
-          <p className="text-sm font-semibold text-violet-900">Local demo mode</p>
-          <p className="mt-1 text-sm text-violet-900/80">Explore the sample company, Heritage Estate Services, with demo data.</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <label htmlFor="demo-role" className="sr-only">
-              Demo role
-            </label>
-            <Select id="demo-role" name="role" className="h-9 w-auto! text-sm" defaultValue="owner">
-              <option value="owner">as the owner</option>
-              <option value="pricer">as a pricer</option>
-              <option value="staff">as staff</option>
-            </Select>
-            <Button type="submit" size="sm" variant="secondary" loading={demoSubmit.busy}>
-              Try the demo company
-            </Button>
-          </div>
-          <FormError error={demoSubmit.error} />
-        </form>
-      ) : null}
+      <p className="text-center text-sm text-stone-600">
+        Just looking?{" "}
+        <Link href="/demo-company" className="font-medium text-brand-700 hover:underline">
+          Explore the demo company
+        </Link>
+      </p>
     </div>
   );
 }

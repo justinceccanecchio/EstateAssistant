@@ -34,7 +34,7 @@ export function integrationStatuses(): IntegrationStatus[] {
       id: "supabase",
       name: "Supabase (database & photo storage)",
       state: isSupabaseConfigured() ? "configured" : "demo",
-      stateLabel: isSupabaseConfigured() ? "Configured" : "Demo mode",
+      stateLabel: isSupabaseConfigured() ? "Configured" : "Local storage",
       enables: "Durable storage for sales, items, photos and history, ready for multiple devices and future sign-in.",
       details: isSupabaseConfigured()
         ? ["Service-role key is used only on the server.", "Photos stored in the private 'item-photos' bucket."]

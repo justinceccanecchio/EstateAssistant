@@ -1,6 +1,7 @@
 import "server-only";
 import { DEFAULT_COMMISSION_PCT } from "@/config/estimates";
 import { getCompany, type RequestContext } from "../auth/context";
+import { isSampleSale } from "../company-totals";
 import { getRepo } from "../db";
 import { assumptionsFromHistory, computeEstimate, estimatePrice, resolveAssumptions, type EstimateResult } from "../estimates";
 import { isPricingStale } from "../pricing/fingerprint";
@@ -24,8 +25,11 @@ export interface SaleEstimate {
 export async function companyHistory(workspaceId: string, excludeSaleId?: string) {
   const repo = await getRepo();
   const [sales, items, sold] = await Promise.all([repo.listSales(workspaceId), repo.listWorkspaceItems(workspaceId), repo.selectRows("item_sales", { match: { org_id: workspaceId } })]);
-  const done = new Set(sales.filter((s) => s.status === "completed" && s.id !== excludeSaleId).map((s) => s.id));
-  const listed = items.filter((i) => done.has(i.sale_id) && i.status === "approved");
+  const company = await repo.getWorkspace(workspaceId);
+  const companyIsDemo = company?.is_demo ?? false;
+  // A real company only learns from its own real sales; sample sales never feed its estimates.
+  const done = new Set(sales.filter((s) => s.status === "completed" && s.id !== excludeSaleId && (companyIsDemo || !isSampleSale(s, false))).map((s) => s.id));
+  const listed = items.filter((i) => done.has(i.sale_id) && i.status === "approved" && (companyIsDemo || !i.is_demo));
   return assumptionsFromHistory(listed, sold.filter((s) => done.has(s.sale_id)));
 }
 

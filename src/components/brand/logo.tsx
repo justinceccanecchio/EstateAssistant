@@ -53,7 +53,7 @@ export function LogoLockup({ size = 30, tone = "brand", className }: { size?: nu
 /** Logo link used in headers. Navigates Home by default. */
 export function Logo({ href = "/", tone = "brand", size = 30, compact = false }: { href?: string; tone?: Tone; size?: number; compact?: boolean }) {
   return (
-    <Link href={href} className="inline-flex min-h-11 shrink-0 items-center rounded-lg" aria-label={`${brand.name} home`}>
+    <Link href={href} className="inline-flex min-h-11 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600" aria-label={`${brand.name} home`}>
       {/* compact: mark only on very narrow phones, full lockup from 360px up */}
       {compact ? (
         <>

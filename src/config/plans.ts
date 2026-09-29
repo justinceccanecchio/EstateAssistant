@@ -63,12 +63,18 @@ export const PLANS: Record<PlanId, Plan> = {
     seats: 50,
     itemsPerPeriod: 20000,
     concurrency: 8,
-    blurb: "Multiple locations or very large volume",
-    features: ["Custom seats and volume", "Priority support", "Onboarding help"],
+    blurb: "More than 2,000 items a month, or several locations",
+    features: ["Priced separately for your volume", "Custom seats", "Priority support", "Onboarding help"],
   },
 };
 
-/** Extra analyzed items beyond the allowance (paid plans, when the owner allows overage). */
+/**
+ * Extra analyzed items beyond the Professional allowance, when an owner turns
+ * it on — only up to SEPARATE_PRICING_ABOVE items a month in total.
+ */
 export const OVERAGE = { perItems: 100, priceUsd: 12, stripePriceEnv: "STRIPE_PRICE_OVERAGE" } as const;
+
+/** Anything over this many analyzed items per month is priced separately (custom quote), never charged automatically. */
+export const SEPARATE_PRICING_ABOVE = 2000;
 
 export const PUBLIC_PLANS: PlanId[] = ["professional", "business", "enterprise"];

@@ -8,7 +8,11 @@ import { formatMoney } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Admin" };
 
-/** Internal only: per-company revenue vs AI cost this period. */
+/**
+ * Internal only: per-company PROJECTED revenue vs AI cost this period.
+ * Projected = active plan's list price + calculated extra items. It is not
+ * money received: payment records aren't tracked in the app yet.
+ */
 export default async function AdminPage() {
   const ctx = await requirePageContext();
   if (!ctx.isPlatformAdmin) notFound();
@@ -23,14 +27,18 @@ export default async function AdminPage() {
       return { c, plan, usage, members, revenue, margin: revenue - usage.aiCostUsd };
     }),
   );
-  const totals = rows.reduce((t, r) => ({ revenue: t.revenue + r.revenue, cost: t.cost + r.usage.aiCostUsd }), { revenue: 0, cost: 0 });
+  // The demo company is sample data: listed, but never part of the totals.
+  const totals = rows.filter((r) => !r.c.is_demo).reduce((t, r) => ({ revenue: t.revenue + r.revenue, cost: t.cost + r.usage.aiCostUsd }), { revenue: 0, cost: 0 });
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Platform admin</h1>
         <p className="mt-1 text-sm text-stone-600">
-          This period: revenue {formatMoney(totals.revenue)} · AI cost {formatMoney(totals.cost)} · margin {formatMoney(totals.revenue - totals.cost)}. AI cost comes from recorded token usage; demo and mock runs cost $0.
+          This period (real companies only): projected revenue {formatMoney(totals.revenue)} · AI cost {formatMoney(totals.cost)} · projected margin {formatMoney(totals.revenue - totals.cost)}.
+        </p>
+        <p className="mt-1 text-xs text-stone-500" data-testid="projected-note">
+          Projected revenue is the list price of each active subscription plus calculated extra items — not payments received. Actual payments live in Stripe; the app doesn&apos;t record them yet. AI cost comes from recorded token usage (offline runs cost $0).
         </p>
       </div>
       <Card>
@@ -39,7 +47,7 @@ export default async function AdminPage() {
           <table className="w-full text-sm" data-testid="admin-companies">
             <thead className="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
               <tr>
-                {["Company", "Plan", "Status", "Seats", "Analyzed", "AI cost", "Revenue", "Margin"].map((h) => (
+                {["Company", "Plan", "Status", "Seats", "Analyzed", "AI cost", "Projected revenue", "Projected margin"].map((h) => (
                   <th key={h} className="px-3 py-2 font-medium">
                     {h}
                   </th>
@@ -49,7 +57,10 @@ export default async function AdminPage() {
             <tbody className="divide-y divide-stone-100">
               {rows.map((r) => (
                 <tr key={r.c.id}>
-                  <td className="px-3 py-2 font-medium">{r.c.name}</td>
+                  <td className="px-3 py-2 font-medium">
+                    {r.c.name}
+                    {r.c.is_demo ? <span className="ml-2 rounded bg-violet-50 px-1.5 py-0.5 text-xs font-normal text-violet-800">Sample — not counted</span> : null}
+                  </td>
                   <td className="px-3 py-2">{r.plan.name}</td>
                   <td className="px-3 py-2">{r.c.subscription_status}</td>
                   <td className="px-3 py-2 tabular-nums">

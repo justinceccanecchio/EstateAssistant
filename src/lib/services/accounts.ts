@@ -256,8 +256,14 @@ export const DEMO_USERS = {
 
 /** Local demo mode only: sign in as a demo user without a password. */
 export async function demoUser(role: keyof typeof DEMO_USERS = "owner"): Promise<{ user: User; orgId: string }> {
-  if (!isDemoMode()) throw new ServiceError("The demo sign-in is only available in local demo mode.", 403);
+  if (!isDemoMode()) throw new ServiceError("The demo company is only available where the database is local.", 403);
   const user = await getUserByEmail(DEMO_USERS[role].email);
   if (!user) throw new ServiceError("The demo company hasn't been set up yet. Restart the app to seed it.", 400);
   return { user, orgId: DEFAULT_WORKSPACE_ID };
+}
+
+/** Is this company the demo company (sample data)? */
+export async function isDemoCompanyId(orgId: string) {
+  const repo = await getRepo();
+  return Boolean((await repo.getWorkspace(orgId))?.is_demo);
 }

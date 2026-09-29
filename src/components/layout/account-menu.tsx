@@ -14,9 +14,11 @@ export interface AccountMenuProps {
   companies: { id: string; name: string; role: string }[];
   /** Section links shown in the menu on small screens. */
   links?: { href: string; label: string }[];
+  /** In the demo company, the menu offers Exit demo instead of Sign out. */
+  isDemo?: boolean;
 }
 
-export function AccountMenu({ name, email, roleLabel, company, companies, links = [] }: AccountMenuProps) {
+export function AccountMenu({ name, email, roleLabel, company, companies, links = [], isDemo = false }: AccountMenuProps) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   async function post(url: string, json?: unknown) {
@@ -73,8 +75,8 @@ export function AccountMenu({ name, email, roleLabel, company, companies, links 
           </div>
         ) : null}
         <div className="border-t border-stone-100 pt-1">
-          <button type="button" disabled={busy} onClick={() => post("/api/auth/signout")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-stone-700 hover:bg-stone-50">
-            <LogOut className="size-4" aria-hidden /> Sign out
+          <button type="button" disabled={busy} onClick={() => post(isDemo ? "/api/auth/demo/exit" : "/api/auth/signout")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-stone-700 hover:bg-stone-50">
+            <LogOut className="size-4" aria-hidden /> {isDemo ? "Exit demo" : "Sign out"}
           </button>
         </div>
       </div>

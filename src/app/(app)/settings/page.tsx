@@ -1,6 +1,6 @@
 import { CheckCircle2, CircleSlash, FlaskConical, Hand } from "lucide-react";
 import { brand } from "@/config/brand";
-import { LoadDemoButton } from "@/components/sales/load-demo-button";
+import Link from "next/link";
 import { CheckButton, SimulateFailures } from "@/components/settings/settings-client";
 import { CompanySettings } from "@/components/settings/company-settings";
 import { DEFAULT_COMMISSION_PCT } from "@/config/estimates";
@@ -81,9 +81,11 @@ export default async function SettingsPage() {
               <p className="mt-2 text-xs text-stone-500">Photos and items stay saved; the item shows “Analysis failed” with a Retry button. Retrying updates the same item.</p>
             </div>
             <div className="border-t border-stone-100 pt-4">
-              <p className="mb-2 text-sm font-medium text-stone-800">Demo sale</p>
-              <LoadDemoButton label="Open demo sale" />
-              <p className="mt-2 text-xs text-stone-500">Adds the Maple Street sample sale to this company if it doesn&apos;t exist. Demo photos are illustrations and demo comparables are fixtures.</p>
+              <p className="mb-2 text-sm font-medium text-stone-800">Demo company</p>
+              <Link href="/demo-company" className="text-sm font-medium text-brand-700 hover:underline">
+                Explore the separate demo company
+              </Link>
+              <p className="mt-2 text-xs text-stone-500">Sample data lives in its own company and never mixes with yours. Exit the demo to come back here.</p>
             </div>
           </div>
         </Card>

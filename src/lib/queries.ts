@@ -1,6 +1,7 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { requirePageContext } from "./auth/context";
+import { getCompany, requirePageContext } from "./auth/context";
+import { companyTotals, splitSales } from "./company-totals";
 import { getRepo } from "./db";
 import type { InventoryItem } from "@/components/sales/inventory";
 import { applyFilters, countsByShow, PAGE_SIZE, type InventoryFilters } from "./inventory-filters";
@@ -13,13 +14,20 @@ import type { Item, ItemPhoto, Sale } from "./types";
 export async function getDashboard() {
   const ctx = await requirePageContext();
   const repo = await getRepo();
-  const [sales, items] = await Promise.all([repo.listSales(ctx.workspaceId), repo.listWorkspaceItems(ctx.workspaceId)]);
+  const company = await getCompany(ctx.workspaceId);
+  const [sales, items, itemSales] = await Promise.all([repo.listSales(ctx.workspaceId), repo.listWorkspaceItems(ctx.workspaceId), repo.selectRows("item_sales", { match: { org_id: ctx.workspaceId } })]);
   const bySale = new Map<string, Item[]>();
   for (const i of items) bySale.set(i.sale_id, [...(bySale.get(i.sale_id) ?? []), i]);
+  const withStats = (list: Sale[]) => list.map((s) => ({ sale: s, stats: saleStats(bySale.get(s.id) ?? []) }));
+  const isDemoCompany = company.is_demo;
+  // In a demo company everything is sample data (shown as such); in a real company sample sales are listed but never counted.
+  const { counted, sample } = splitSales(sales, isDemoCompany);
+  const shown = isDemoCompany ? sales : counted;
   return {
-    sales: sales.map((s) => ({ sale: s, stats: saleStats(bySale.get(s.id) ?? []) })),
-    totals: saleStats(items),
-    activeSales: sales.filter((s) => s.status === "active").length,
+    isDemoCompany,
+    sales: withStats(shown),
+    sampleSales: isDemoCompany ? [] : withStats(sample),
+    totals: companyTotals({ sales: shown, items, itemSales }),
   };
 }
 

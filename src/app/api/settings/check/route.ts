@@ -22,7 +22,7 @@ export const POST = route({ perm: "company_settings" }, async ({ ctx, req }) => 
       }
       if (target === "supabase") {
         const repo = await getRepo();
-        if (repo.mode !== "supabase") return { ok: false, message: "Supabase is not configured (demo mode)." };
+        if (repo.mode !== "supabase") return { ok: false, message: "Supabase is not configured (local mode)." };
         await repo.getWorkspace(ctx.workspaceId);
         return { ok: true, message: "Connected. Tables are reachable." };
       }

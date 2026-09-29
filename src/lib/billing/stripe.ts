@@ -149,7 +149,7 @@ export async function reportOverageIfNeeded(company: Workspace) {
 
 /** Local demo mode only: change the company's plan/status without Stripe. */
 export async function simulate(company: Workspace, input: { plan?: PlanId; status: SubscriptionStatus | "trial_expired" }) {
-  if (!isDemoMode()) throw new ServiceError("The billing simulator only works in local demo mode.", 403);
+  if (!isDemoMode()) throw new ServiceError("The billing simulator only works in local mode.", 403);
   const repo = await getRepo();
   const now = Date.now();
   if (input.status === "trial_expired") return repo.updateWorkspace(company.id, { plan: "trial", subscription_status: "trialing", trial_ends_at: new Date(now - 1000).toISOString() });

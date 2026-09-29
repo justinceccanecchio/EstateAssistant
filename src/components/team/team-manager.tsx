@@ -90,7 +90,7 @@ export function TeamManager({ me, members, invites, seats, descriptions, planNam
           {full ? <p className="text-sm text-amber-800 sm:col-span-3">All seats are in use. Upgrade your plan or remove someone to invite more people.</p> : null}
           {inviteLink ? (
             <p className="rounded-lg bg-violet-50 p-3 text-sm text-violet-900 sm:col-span-3" data-testid="invite-link">
-              Demo mode (no email provider): share this invite link — <a href={inviteLink} className="break-all font-medium underline">{inviteLink}</a>
+              Local mode (no email provider): share this invite link — <a href={inviteLink} className="break-all font-medium underline">{inviteLink}</a>
             </p>
           ) : null}
         </form>

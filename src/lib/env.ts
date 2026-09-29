@@ -39,6 +39,14 @@ export const isSupabaseConfigured = () => Boolean(env.supabaseUrl && env.supabas
 
 /** Local demo mode: no database configured. Enables the demo company and on-screen email links. */
 export const isDemoMode = () => !isSupabaseConfigured();
+/**
+ * The interactive demo company (one-click sample sign-in) is only offered
+ * where the database is local to this machine — never on a shared,
+ * Supabase-backed deployment, where it would be an unrestricted login.
+ * Local storage is not the same as sample data: real companies can live in
+ * the local file too.
+ */
+export const isDemoCompanyAvailable = () => isDemoMode();
 export const isStripeConfigured = () => Boolean(env.stripeSecretKey);
 export const isEmailConfigured = () => Boolean(env.resendApiKey);
 

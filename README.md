@@ -7,9 +7,9 @@ Software for **estate sale companies** running large sales: photograph (or bulk-
 - **Estimates**: low / expected / high ranges from sell-through by category and day-by-day discounts, commission and fees → the client's net, walkthrough mode with rough counts, and a printable/PDF client estimate report.
 - **Learning loop**: what sold at your earlier sales shows up as "Your past sales" comparables, and your real sell-through and discounts can replace the default estimate assumptions.
 - **Sale day and after**: tag-number lookup, mark sold (partial sets, discounts, cash/card), holds, voids, live totals, leftovers (bulk lots, buyouts, donation, consignment), settlement report (PDF + CSV) and an unsold CSV.
-- **Billing**: Stripe Checkout, customer portal and verified webhooks (test mode), plan allowances with an owner-controlled overage switch, read-only mode when a trial ends or payment fails, and an internal admin view of revenue vs AI cost. Pricing lives in `src/config/plans.ts`.
+- **Billing**: Stripe Checkout, customer portal and verified webhooks (test mode), plan allowances, read-only mode when a trial ends or payment fails, and an internal admin view of projected revenue vs AI cost. Anything over 2,000 items per month is priced separately. Pricing lives in `src/config/plans.ts`.
 
-With no configuration at all it runs in **local demo mode**: data in a JSON file, an offline demo analyzer, a one-click demo company (Heritage Estate Services) and a billing simulator. The public marketing site (`/`, `/demo`, `/pricing`, `/contact`) is B2B; there is no public per-sale preview page.
+With no configuration at all it runs in **local mode**: data in a JSON file, an offline analyzer and a billing simulator. Local storage is not the same as sample data: a real company's records in the local file are real. Sample data lives only in the separate **demo company** (Heritage Estate Services), which is marked on every screen, never counts toward a real company's totals or pricing evidence, and is exited with **Exit demo** (your own session is restored). The homepage has four options: How it works, Pricing, Book a demo and Demo company. There is no public per-sale preview page.
 
 ## Contents
 
@@ -42,7 +42,7 @@ npm run dev
 Open http://localhost:3000. With no configuration the app runs in **demo mode**:
 
 - Data is stored in a local JSON file (`.data/db.json`) and photos in `.data/photos/`.
-- A demo company, **Heritage Estate Services (demo)**, is seeded automatically with three demo users (owner, pricer, staff), the "Maple Street" sample sale (8 items with illustrations and fixture comparables), a finished sale with sold history, a 2,000-item sale and a walkthrough estimate. Everything is labeled **DEMO**. Open `/signin` (or `/demo`) and use **Try the demo company**; the demo sign-in only exists in local demo mode.
+- A demo company, **Heritage Estate Services (demo)**, is seeded automatically with three demo users (owner, pricer, staff), the "Maple Street" sample sale (8 items with illustrations and fixture comparables), a finished sale with sold history, a 2,000-item sale and a walkthrough estimate. Everything is labeled **DEMO**. Open **Demo company** on the homepage (`/demo-company`). Interactive demo access is only offered where the database is local; on a shared deployment that page explains how to book a live demo instead.
 - You can also sign up a new company at `/signup`; invite and magic-link emails are shown on screen in demo mode.
 - Photo recognition is **off**: the offline demo analyzer does not look at photos. It builds a placeholder draft from the optional "What is it?" label, and the capture screen says so plainly. Price suggestions are calculated from your comparables with transparent rules.
 - Existing local data files from earlier versions are upgraded in place on first read; nothing is deleted.
@@ -92,9 +92,10 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 | Route | Purpose |
 | --- | --- |
-| `/`, `/demo`, `/pricing`, `/contact` | B2B marketing site: how it works (illustrated walkthrough + cost calculator), plans, demo requests |
+| `/` | Logo and name with four options: How it works, Pricing, Book a demo, Demo company |
+| `/demo`, `/pricing`, `/contact`, `/demo-company` | Illustrated walkthrough, plans, demo requests, entry to the separate sample company |
 | `/signup`, `/signin`, `/magic`, `/invite/[token]` | Company sign-up (14-day trial), password or magic-link sign-in, accept an invite |
-| `/team`, `/billing`, `/admin` | Members and invites; plan, usage, overage and checkout; internal revenue-vs-AI-cost view (platform admins) |
+| `/team`, `/billing`, `/admin` | Members and invites; plan, usage and checkout; internal projected-revenue-vs-AI-cost view (platform admins; not payments received) |
 | `/sales/[saleId]/import` | Bulk photo import (time grouping, merge/split, resilient uploads) and CSV import |
 | `/sales/[saleId]/estimate`, `/estimate/report` | Sale estimate with editable assumptions and walkthrough guesses; client report (print/PDF) |
 | `/sales/[saleId]/sell` | Phone-first sale-day selling: tag lookup, mark sold, holds, voids, live totals |
@@ -293,27 +294,27 @@ To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/
 
 ## Plans, limits and billing
 
-Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 750 AI-analyzed items; Business $150/mo: 10 seats, 2,000 items; Enterprise: custom; overage $12 per 100 items; 14-day trial with 150 items). One item analysis costs roughly $0.05–$0.15 with the default model, so allowances are sized to keep AI cost well under the price.
+Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 750 AI-analyzed items; Business $150/mo: 10 seats, 2,000 items; Enterprise: custom; 14-day trial with 150 items). **Anything over 2,000 items per month is priced separately** and is never charged automatically. On Professional an owner may allow extra items at $12 per 100, up to 2,000 a month in total. An item counts each time the AI reads its photos (re-analyzing counts again). One item analysis costs roughly $0.05–$0.15 with the default model, so allowances are sized to keep AI cost well under the price.
 
 - Only AI photo analysis is metered. Manual pricing, estimates, selling and settlement are unlimited.
-- Queued and running analyses count toward the allowance, so bulk requests can't overshoot. Past the limit, new analysis is refused with a clear message unless an owner turns on overage (paid plans).
+- Queued and running analyses count toward the allowance, so bulk requests can't overshoot. Past the limit, new analysis is refused with a clear message. Extra items can only be switched on for Professional (up to 2,000 a month); an overage setting that was already on for a Business company is kept as it was.
 - Trial ended, payment failed or canceled → the company is **read-only** (HTTP 402 on writes, red banner); viewing and exports still work.
 - With `STRIPE_*` set: Checkout creates the subscription, `/api/billing/webhook` (signature-verified) keeps plan, status and period in sync, overage units are reported to a Stripe meter. Without Stripe in local demo mode, choosing a plan is simulated and a billing simulator switches states.
 - Background analysis: requests enqueue durable jobs; `after()` drains the queue right away and `GET /api/queue/tick` (Vercel Cron every minute, `vercel.json`) picks up anything left, including jobs whose worker died (lease expiry). Per-company concurrency comes from the plan.
 
 ## Accounts and data isolation
 
-Authentication is app-managed (scrypt password hashes, httpOnly session cookie storing only a token hash, magic links, invites) so local demo mode and Supabase behave identically. Every service call resolves the signed-in user's company and role on the server and scopes every read and write to that company; Supabase RLS stays deny-all and only the server (service role) touches the database. `src/proxy.ts` only does an optimistic cookie check for redirects.
+Authentication is app-managed (scrypt password hashes, httpOnly session cookie storing only a token hash, magic links, invites) so local mode and Supabase behave identically. Every service call resolves the signed-in user's company and role on the server and scopes every read and write to that company; Supabase RLS stays deny-all and only the server (service role) touches the database. `src/proxy.ts` only does an optimistic cookie check for redirects.
 
 ## Testing
 
 ```bash
-npm test          # 87 unit/integration tests
-npm run test:e2e  # 20 Playwright tests (desktop + phone)
+npm test          # 95 unit/integration tests
+npm run test:e2e  # 24 Playwright tests (desktop + phone)
 ```
 
 - **Unit / integration (Vitest).** Covers AI output validation and normalization, pricing schema and guardrails, asking-vs-sold handling, evidence grading, status transitions, CSV escaping and formula-injection protection, tag logic, and sale stats. Service tests run against the real local repository and photo pipeline: idempotent creation, failure then retry without duplicates, operator edits surviving re-analysis, abstention with zero comparables, and approval that keeps both prices. The Anthropic provider is tested against a **local fake API server**, which checks request shape, structured-output parsing, reference mapping and error mapping.
-- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: the B2B flow (sign up → trial → invite staff → bulk photo import with split → queued analysis → bulk approve with skipped items → estimate PDF and client report → staff sells on a phone (double-sell refused) → leftovers buyout → settlement numbers and CSV); the trial allowance limit (clear 402, manual pricing still works); company isolation (API, page and photo access); marketing pages, the cost calculator and demo requests; that the old public preview routes are gone and app pages require sign-in; the full single-item workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen on every page. Tests fail on any browser console error. `E2E_TRIAL_ALLOWANCE` (test only) lowers the trial allowance so the limit is reachable.
+- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: the B2B flow (sign up → trial → invite staff → bulk photo import with split → queued analysis → bulk approve with skipped items → estimate PDF and client report → staff sells on a phone (double-sell refused) → leftovers buyout → settlement numbers and CSV); the trial allowance limit (clear 402, manual pricing still works); company isolation (API, page and photo access); the homepage's four options, the walkthrough without a calculator, pricing copy and demo requests; real-company zero totals that update with real activity, the demo company's entry/exit with session restore, and every top-left logo returning home; that the old public preview routes are gone and app pages require sign-in; the full single-item workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen on every page. Tests fail on any browser console error. `E2E_TRIAL_ALLOWANCE` (test only) lowers the trial allowance so the limit is reachable.
 - **Mock-provider test hooks:** a quick label containing `[slow]` makes analysis take ~3 s; `[stall-once]` makes the first analysis of an item hang for 25 s.
 
 ---

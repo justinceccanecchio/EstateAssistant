@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AppFooter, AppHeader, type NavLink } from "@/components/layout/app-header";
+import { ExitDemoButton } from "@/components/layout/exit-demo";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { can, ROLE_LABELS } from "@/lib/auth/permissions";
@@ -21,7 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (can(ctx.role, "company_settings")) nav.push({ href: "/settings", label: "Settings" });
   if (ctx.isPlatformAdmin) nav.push({ href: "/admin", label: "Admin" });
 
-  const demoBits = [!isSupabaseConfigured() ? "Demo mode: data is saved on this computer only" : null, activeAiProvider() === "mock" ? "photo recognition is off" : null].filter(Boolean);
+  const demoBits = [!isSupabaseConfigured() ? "Local mode: data is saved on this computer only" : null, activeAiProvider() === "mock" ? "photo recognition is off" : null].filter(Boolean);
   let notice: React.ReactNode = null;
   let tone: "amber" | "red" = "amber";
   if (!access.writable) {
@@ -55,11 +56,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <NavigationGuardProvider>
+      {company.is_demo ? (
+        <div className="no-print sticky top-0 z-40 bg-violet-700 px-4 py-2 text-center text-sm text-white" role="note" data-testid="demo-indicator">
+          <span className="font-semibold">Demo company — sample data.</span> <span className="hidden sm:inline">Nothing here is real business activity or counts toward a real company.</span>{" "}
+          <ExitDemoButton className="ml-1 text-white" />
+        </div>
+      ) : null}
       <AppHeader
         notice={notice}
         noticeTone={tone}
         nav={nav}
-        account={{ name: ctx.name ?? "", email: ctx.email ?? "", roleLabel: ROLE_LABELS[ctx.role], company: { id: company.id, name: company.name }, companies }}
+        account={{ name: ctx.name ?? "", email: ctx.email ?? "", roleLabel: ROLE_LABELS[ctx.role], company: { id: company.id, name: company.name }, companies, isDemo: company.is_demo }}
       />
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 print:max-w-none print:p-0 sm:px-6 sm:py-8">{children}</main>
       <AppFooter />

@@ -111,7 +111,7 @@ export default async function EstimatePage({ params }: { params: Promise<{ saleI
 
       {e.history ? (
         <p className="text-sm text-stone-600">
-          Your finished sales sold {e.history.soldCount} of {e.history.listedCount} approved items ({pct(e.history.soldCount / e.history.listedCount)}). You can use those numbers instead of the defaults below.
+          {e.company.is_demo ? "The demo company's sample sales" : "Your finished sales"} sold {e.history.soldCount} of {e.history.listedCount} approved items ({pct(e.history.soldCount / e.history.listedCount)}){e.company.is_demo ? " (sample data)" : ""}. You can use those numbers instead of the defaults below.
         </p>
       ) : (
         <p className="text-sm text-stone-500">Once you&apos;ve finished a sale or two with sale-day selling, your own sell-through and discounts can replace these defaults.</p>

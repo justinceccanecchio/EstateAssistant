@@ -1,11 +1,12 @@
 import { Check } from "lucide-react";
-import { OVERAGE, PLANS } from "@/config/plans";
+import Link from "next/link";
+import { OVERAGE, PLANS, SEPARATE_PRICING_ABOVE } from "@/config/plans";
 import { BillingSimulator, ChoosePlanButton, OverageToggle, PortalButton } from "@/components/billing/billing-client";
 import { Badge } from "@/components/ui/badge";
 import { ButtonLink } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
-import { accessState, planFor, seatUsage, usageFor } from "@/lib/billing/entitlements";
+import { accessState, overagePolicy, planFor, seatUsage, usageFor } from "@/lib/billing/entitlements";
 import { isDemoMode, isStripeConfigured } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const [usage, seats] = await Promise.all([usageFor(company), seatUsage(company)]);
   const plan = planFor(company);
   const access = accessState(company);
+  const policy = overagePolicy(company);
   const status = STATUS[company.subscription_status] ?? STATUS.active;
   const pct = Math.min(100, Math.round((usage.analyzed / Math.max(1, usage.allowance)) * 100));
   const stripeOn = isStripeConfigured();
@@ -36,7 +38,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
         <p className="mt-1 text-sm text-stone-600">Your plan, usage this period, and payment.</p>
       </div>
       {sp.checkout === "success" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Thanks! Your subscription is being confirmed—this page updates within a minute.</p> : null}
-      {sp.simulated ? <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">Demo mode: plan changed without payment (simulated).</p> : null}
+      {sp.simulated ? <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">Local mode: plan changed without payment (simulated).</p> : null}
       {!access.writable || access.message ? <p className={`rounded-lg px-3 py-2 text-sm ${access.writable ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-900"}`}>{access.message}</p> : null}
 
       <Card>
@@ -52,7 +54,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             </div>
             <p className="mt-1 text-xs text-stone-500">
               Resets {new Date(usage.period.end).toLocaleDateString()}.
-              {usage.overage ? ` ${usage.overage.toLocaleString()} over the allowance (about $${usage.overageCostUsd}).` : ""}
+              {usage.overage ? ` ${usage.overage.toLocaleString()} over the allowance.` : ""}
             </p>
           </div>
           <div>
@@ -66,11 +68,32 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             </ButtonLink>
           </div>
         </div>
-        <div className="border-t border-stone-100 p-4 sm:p-5">
-          <OverageToggle allowed={company.overage_allowed} disabled={company.plan === "trial" || !access.writable} />
-          <p className="mt-2 pl-8 text-xs text-stone-500">
-            ${OVERAGE.priceUsd} per {OVERAGE.perItems} extra items.{company.plan === "trial" ? " Available on paid plans." : ""}
-          </p>
+        <div className="border-t border-stone-100 p-4 text-sm sm:p-5" data-testid="overage-section">
+          {policy === "up_to_cap" ? (
+            <>
+              <OverageToggle allowed={company.overage_allowed} disabled={!access.writable} label={`Allow extra items past ${plan.itemsPerPeriod.toLocaleString()} this month`} />
+              <p className="mt-2 pl-8 text-xs text-stone-500">
+                ${OVERAGE.priceUsd} per {OVERAGE.perItems} extra items, up to {SEPARATE_PRICING_ABOVE.toLocaleString()} items a month in total. Off unless an owner turns it on.
+              </p>
+            </>
+          ) : policy === "existing" ? (
+            <>
+              <OverageToggle allowed={company.overage_allowed} disabled={!access.writable} label="Extra items past your allowance (your existing setting)" />
+              <p className="mt-2 pl-8 text-xs text-stone-500">Kept exactly as you set it earlier. If you turn it off, anything over {SEPARATE_PRICING_ABOVE.toLocaleString()} items a month will be priced separately.</p>
+            </>
+          ) : policy === "contract" ? (
+            <p className="text-stone-600">Usage beyond your allowance follows your custom agreement.</p>
+          ) : policy === "separate" ? (
+            <p className="text-stone-600">
+              Anything over {SEPARATE_PRICING_ABOVE.toLocaleString()} items per month will be priced separately.{" "}
+              <Link href="/contact" className="font-medium text-brand-700 hover:underline">
+                Ask for a custom quote
+              </Link>
+            </p>
+          ) : (
+            <p className="text-stone-600">Choose a plan to analyze more than your trial includes. Pricing items by hand is always unlimited.</p>
+          )}
+          <p className="mt-3 text-xs text-stone-500">An item counts each time the AI reads its photos (re-analyzing counts again). Pricing by hand, estimates, selling and settlement are never metered.</p>
         </div>
       </Card>
 
@@ -106,7 +129,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
             );
           })}
         </ul>
-        {!stripeOn ? <p className="mt-2 text-xs text-stone-500">{isDemoMode() ? "Stripe isn't configured, so choosing a plan is simulated in demo mode." : "Payments aren't configured on this server yet."}</p> : <p className="mt-2 text-xs text-stone-500">Payments are handled by Stripe. Plan changes after checkout are made in the billing portal.</p>}
+        {!stripeOn ? <p className="mt-2 text-xs text-stone-500">{isDemoMode() ? "Stripe isn't configured, so choosing a plan is simulated in local mode." : "Payments aren't configured on this server yet."}</p> : <p className="mt-2 text-xs text-stone-500">Payments are handled by Stripe. Plan changes after checkout are made in the billing portal.</p>}
       </section>
 
       {isDemoMode() && !stripeOn ? <BillingSimulator /> : null}

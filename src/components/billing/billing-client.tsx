@@ -67,7 +67,7 @@ export function PortalButton() {
   );
 }
 
-export function OverageToggle({ allowed, disabled }: { allowed: boolean; disabled: boolean }) {
+export function OverageToggle({ allowed, disabled, label }: { allowed: boolean; disabled: boolean; label: string }) {
   const router = useRouter();
   const toast = useToast();
   const [value, setValue] = useState(allowed);
@@ -83,7 +83,7 @@ export function OverageToggle({ allowed, disabled }: { allowed: boolean; disable
           setValue(next);
           try {
             await api("/api/billing/overage", { method: "POST", json: { allowed: next } });
-            toast(next ? "Overage allowed" : "Overage off");
+            toast(next ? "Extra items allowed" : "Extra items off");
             router.refresh();
           } catch (err) {
             setValue(!next);
@@ -92,8 +92,8 @@ export function OverageToggle({ allowed, disabled }: { allowed: boolean; disable
         }}
       />
       <span>
-        <span className="font-medium text-stone-900">Allow analysis past the monthly allowance</span>
-        <span className="block text-stone-600">Extra items are billed with your next invoice. When off, new AI analysis pauses at the limit (manual pricing keeps working).</span>
+        <span className="font-medium text-stone-900">{label}</span>
+        <span className="block text-stone-600">When off, new AI analysis pauses at the limit (manual pricing keeps working).</span>
       </span>
     </label>
   );
@@ -107,7 +107,7 @@ export function BillingSimulator() {
   const [busy, setBusy] = useState(false);
   return (
     <div className="rounded-xl border border-dashed border-violet-300 bg-violet-50/60 p-4" data-testid="billing-simulator">
-      <p className="text-sm font-semibold text-violet-900">Billing simulator (local demo mode, no Stripe keys)</p>
+      <p className="text-sm font-semibold text-violet-900">Billing simulator (local mode, no Stripe keys)</p>
       <p className="mt-1 text-sm text-violet-900/80">Try what your team sees in each billing state. Nothing is charged.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Select aria-label="Simulated status" value={status} onChange={(e) => setStatus(e.target.value)} className="h-9 w-auto! text-sm">

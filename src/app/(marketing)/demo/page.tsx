@@ -1,16 +1,13 @@
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Search } from "lucide-react";
 import { DEFAULT_ASSUMPTIONS, DEFAULT_COMMISSION_PCT } from "@/config/estimates";
-import { OVERAGE, PLANS, PUBLIC_PLANS, TRIAL_DAYS } from "@/config/plans";
-import { CostCalculator } from "@/components/marketing/cost-calculator";
-import { TryDemoButton } from "@/components/marketing/try-demo";
+import { PLANS, TRIAL_DAYS } from "@/config/plans";
 import { ButtonLink } from "@/components/ui/button";
-import { isDemoMode } from "@/lib/env";
 import { computeEstimate, resolveAssumptions, type EstimateItem } from "@/lib/estimates";
 import { formatMoney } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "See how it works", description: "A step-by-step look at EstateAssistant, with a cost calculator." };
+export const metadata = { title: "How it works", description: "A step-by-step look at EstateAssistant, from photos to settlement." };
 
 /** Sample items for the illustrated walkthrough (demo pictures; prices are illustrative). */
 const SAMPLE: { img: string; title: string; category: string; price: number; count?: number }[] = [
@@ -46,7 +43,6 @@ function sampleEstimate() {
 }
 
 export default function DemoPage() {
-  const demo = isDemoMode();
   const est = sampleEstimate();
   const max = est.gross.high || 1;
 
@@ -55,14 +51,15 @@ export default function DemoPage() {
       <section className="mx-auto w-full max-w-6xl px-4 pb-10 pt-14 sm:px-6">
         <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">See how it works</p>
         <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight text-stone-900 sm:text-5xl">From a house full of things to a settled sale</h1>
-        <p className="mt-4 max-w-2xl text-lg text-stone-600">Six steps, shown below with sample screens. Then work out what it would cost your company.</p>
+        <p className="mt-4 max-w-2xl text-lg text-stone-600">Six steps, shown below with sample screens.</p>
         <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-start">
-          {demo ? <TryDemoButton label="Try the live demo company" /> : <ButtonLink href="/signup" size="lg">Start a {TRIAL_DAYS}-day free trial</ButtonLink>}
-          <ButtonLink href="#cost" size="lg" variant="secondary">
-            What will it cost?
+          <ButtonLink href="/demo-company" size="lg">
+            Explore the demo company
+          </ButtonLink>
+          <ButtonLink href="/pricing" size="lg" variant="secondary">
+            See pricing
           </ButtonLink>
         </div>
-        {demo ? <p className="mt-3 text-sm text-stone-500">The demo company has a finished sale, a 2,000-item sale and a walkthrough estimate to click around in. It&apos;s all sample data.</p> : null}
         <nav aria-label="Steps" className="mt-8 flex flex-wrap gap-2 text-sm">
           {["Import", "AI drafts", "Bulk review", "Estimate", "Sale day", "Settle up"].map((s, i) => (
             <a key={s} href={`#step-${i + 1}`} className="rounded-full border border-stone-300 bg-white px-3 py-1.5 text-stone-700 hover:border-brand-500">
@@ -212,29 +209,21 @@ export default function DemoPage() {
         </Screen>
       </Step>
 
-      <section id="cost" aria-labelledby="cost-title" className="mx-auto w-full max-w-6xl scroll-mt-20 px-4 pt-16 sm:px-6">
-        <h2 id="cost-title" className="text-3xl font-semibold tracking-tight text-stone-900">What will it cost?</h2>
-        <p className="mt-2 max-w-2xl text-stone-600">
-          Plans are ${PLANS.professional.priceMonthly}–${PLANS.business.priceMonthly} a month. Only AI photo analysis is metered; pricing by hand, estimates, selling and settlement are unlimited. Past your allowance it&apos;s ${OVERAGE.priceUsd} per {OVERAGE.perItems} items, and only if the owner turns that on.
+      <section aria-labelledby="pricing-note" className="mx-auto w-full max-w-6xl px-4 pt-16 sm:px-6">
+        <h2 id="pricing-note" className="text-2xl font-semibold tracking-tight text-stone-900">
+          Pricing
+        </h2>
+        <p className="mt-2 max-w-2xl text-stone-600" data-testid="pricing-statement">
+          Plans are ${PLANS.professional.priceMonthly} and ${PLANS.business.priceMonthly} a month. Anything over 2,000 items per month will be priced separately.{" "}
+          <Link href="/contact" className="font-medium text-brand-700 hover:underline">
+            Ask for a custom quote
+          </Link>
+          .
         </p>
-        <div className="mt-6">
-          <CostCalculator />
-        </div>
-        <ul className="mt-6 grid gap-3 text-sm sm:grid-cols-3">
-          {PUBLIC_PLANS.map((id) => (
-            <li key={id} className="rounded-xl border border-stone-200 bg-white p-4">
-              <p className="font-semibold text-stone-900">
-                {PLANS[id].name} · {PLANS[id].priceMonthly != null ? `$${PLANS[id].priceMonthly}/mo` : "Custom"}
-              </p>
-              <p className="mt-1 text-stone-600">
-                {PLANS[id].seats} team members · {PLANS[id].itemsPerPeriod.toLocaleString()} analyzed items/month
-              </p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 text-sm">
-          <Link href="/pricing" className="font-medium text-brand-700 hover:underline">
-            Full pricing details
+        <p className="mt-2 max-w-2xl text-sm text-stone-500">
+          An item counts each time the AI reads its photos (re-analyzing counts again). Pricing by hand, estimates, selling and settlement are never metered.{" "}
+          <Link href="/pricing" className="text-brand-700 hover:underline">
+            Plan details
           </Link>
         </p>
       </section>

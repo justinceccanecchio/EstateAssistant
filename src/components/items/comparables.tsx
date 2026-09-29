@@ -24,7 +24,7 @@ const SOURCE_LABEL: Record<Comparable["source_type"], string> = {
   ebay: "eBay listing (retrieved)",
   web_search: "Web search lead",
   demo_fixture: "Demo data — not real evidence",
-  company_history: "Sold at one of your earlier sales",
+  company_history: "Sold at an earlier sale in this company",
 };
 
 /**
