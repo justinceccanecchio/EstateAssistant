@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/client/api";
 
-export function ConfirmEmailButton({ token }: { token: string }) {
+export function ConfirmEmailButton({ token, admin = false }: { token: string; admin?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +25,7 @@ export function ConfirmEmailButton({ token }: { token: string }) {
           setBusy(true);
           setError(null);
           try {
-            const res = await api<{ redirect: string }>("/api/auth/verify-email/consume", { method: "POST", json: { token } });
+            const res = await api<{ redirect: string }>("/api/auth/verify-email/consume", { method: "POST", json: { token, admin } });
             setDone(true);
             router.push(res.redirect);
             router.refresh();

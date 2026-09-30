@@ -29,3 +29,12 @@ export const InviteSchema = z.object({ email, role: RoleSchema });
 export const RoleChangeSchema = z.object({ role: RoleSchema });
 export const SwitchSchema = z.object({ orgId: z.string().uuid() });
 export const DemoSchema = z.object({ role: z.enum(["owner", "pricer", "staff"]).default("owner") });
+
+export const AdminCreateSchema = z.object({
+  name: z.string().trim().min(1, "Enter your name.").max(120),
+  email,
+  password,
+});
+export const ForgotSchema = z.object({ email, audience: z.enum(["admin", "customer"]).default("customer") });
+export const ResetSchema = z.object({ token: z.string().min(10).max(200), password });
+export const VerifyConsumeSchema = z.object({ token: z.string().min(10).max(200), admin: z.boolean().optional() });

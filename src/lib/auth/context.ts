@@ -32,20 +32,31 @@ export class AuthError extends Error {
   }
 }
 
-/** Resolve the session cookie → user, company and role. Cached per request. */
-export const getSessionContext = cache(async (): Promise<RequestContext | null> => {
+/** The signed-in user from the session cookie, with or without a company. Cached per request. */
+export const getAuthSession = cache(async () => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const repo = await getRepo();
   const [session] = await repo.selectRows("sessions", { match: { token_hash: hashToken(token) }, limit: 1 });
   if (!session || session.expires_at < new Date().toISOString()) return null;
-  const [user, [membership]] = await Promise.all([
-    repo.getRow("users", session.user_id),
-    repo.selectRows("memberships", { match: { org_id: session.org_id, user_id: session.user_id }, limit: 1 }),
-  ]);
-  if (!user || !membership) return null;
+  const user = await repo.getRow("users", session.user_id);
+  return user ? { session, user } : null;
+});
+
+/**
+ * Customer app context: user, company and role. Sessions without a company
+ * (platform admins who aren't customers) have no customer context. Cached per request.
+ */
+export const getSessionContext = cache(async (): Promise<RequestContext | null> => {
+  const auth = await getAuthSession();
+  const orgId = auth?.session.org_id;
+  if (!auth || !orgId) return null;
+  const { session, user } = auth;
+  const repo = await getRepo();
+  const [membership] = await repo.selectRows("memberships", { match: { org_id: orgId, user_id: session.user_id }, limit: 1 });
+  if (!membership) return null;
   return {
-    workspaceId: session.org_id,
+    workspaceId: orgId,
     userId: user.id,
     role: membership.role,
     email: user.email,
@@ -54,6 +65,31 @@ export const getSessionContext = cache(async (): Promise<RequestContext | null> 
     // Re-checked on every request, so revoked access ends even for open sessions.
     isPlatformAdmin: await isPlatformAdminUser(user),
     emailVerified: Boolean(user.email_verified_at),
+  };
+});
+
+/** Platform-admin identity: needs no company. */
+export interface AdminContext {
+  userId: string;
+  email: string;
+  name: string;
+  sessionId: string;
+  hasCompany: boolean;
+  isPlatformAdmin: boolean;
+}
+
+/** Re-checks platform-admin access on every request (approved grant + confirmed email). */
+export const getAdminContext = cache(async (): Promise<AdminContext | null> => {
+  const auth = await getAuthSession();
+  if (!auth) return null;
+  const { session, user } = auth;
+  return {
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    sessionId: session.id,
+    hasCompany: Boolean(session.org_id),
+    isPlatformAdmin: await isPlatformAdminUser(user),
   };
 });
 
@@ -84,12 +120,12 @@ export const getCompany = cache(async (workspaceId: string): Promise<Workspace> 
 });
 
 /**
- * Platform-admin pages: anyone who isn't a verified platform admin gets a
- * plain "not found" (company owners and admins included).
+ * Platform-admin pages. Signed out → /admin/signin. Signed in without admin
+ * access (company owners and admins included) → plain "not found".
  */
-export async function requirePlatformAdmin(): Promise<RequestContext> {
-  const ctx = await getSessionContext();
-  if (!ctx) redirect("/signin?next=/admin");
+export async function requirePlatformAdmin(): Promise<AdminContext> {
+  const ctx = await getAdminContext();
+  if (!ctx) redirect("/admin/signin");
   if (!ctx.isPlatformAdmin) notFound();
   return ctx;
 }

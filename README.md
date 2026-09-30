@@ -313,6 +313,15 @@ Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 7
 
 Access is re-checked on every request, so it takes effect as soon as the email is confirmed. An approved person who hasn't confirmed sees a "Send confirmation email" notice. Anyone else gets "Not found" for every `/admin` page and `/api/admin` endpoint.
 
+**Signing in as an admin.** Admins don't need a customer company or project.
+1. Open `/admin/signin` (for example `http://localhost:3000/admin/signin`).
+2. First time: choose **Create admin account** and enter your name, your approved email and a password (at least 10 characters). If an account with that email already exists, it is reused unchanged (same password and data) and only a confirmation link is sent.
+3. Open the confirmation email and click the link. It works once and expires after 24 hours. Then press **Confirm my email**.
+4. Sign in with your email and password to reach `/admin`.
+5. Later visits: sign in at `/admin/signin`. **Forgot password?** emails a one-time reset link that expires after 30 minutes. Resetting signs out every existing session.
+
+Creating an account with an address that isn't approved is refused. A customer account without a grant can't sign in there either. The sign-in, create, verify, forgot and reset pages are public. Every other `/admin` page and `/api/admin` endpoint is checked on the server. Customers reset passwords at `/forgot-password`.
+
 **Grant / revoke.**
 - In the dashboard: **Admin → Access & audit** → *Grant admin access*, or *Revoke* next to a name.
 - From the server: `npm run admin -- grant EMAIL`, `npm run admin -- revoke EMAIL`, `npm run admin -- list`.

@@ -118,7 +118,7 @@ export async function sendVerificationEmail(user: Pick<User, "id" | "email">, or
     subject: reason === "admin" ? "Confirm your email to turn on EstateAssistant admin access" : "Confirm your EstateAssistant email address",
     intro: reason === "admin" ? "Confirm this email address to turn on your EstateAssistant admin access. The link works once and expires in 24 hours." : "Confirm this email address for your EstateAssistant account. The link works once and expires in 24 hours.",
     action: "Confirm my email",
-    link: `${origin}/verify-email?token=${token}`,
+    link: `${origin}${reason === "admin" ? "/admin/verify" : "/verify-email"}?token=${token}`,
   });
   if (result.delivered) await repo.updateRow("login_tokens", row.id, { email_delivered: true });
   return { delivered: result.delivered };
@@ -295,7 +295,95 @@ export async function demoUser(role: keyof typeof DEMO_USERS = "owner"): Promise
 }
 
 /** Is this company the demo company (sample data)? */
-export async function isDemoCompanyId(orgId: string) {
+export async function isDemoCompanyId(orgId: string | null) {
+  if (!orgId) return false;
   const repo = await getRepo();
   return Boolean((await repo.getWorkspace(orgId))?.is_demo);
+}
+
+/* ------------------------- Platform-admin accounts ------------------------- */
+
+/**
+ * Create an account for an approved admin email. No company is created.
+ * Entering an approved address never grants access by itself: the account is
+ * unusable for admin work until the address is confirmed from an emailed link.
+ * An existing account is reused as-is (its password and data are never changed here).
+ */
+export async function createAdminAccount(input: { name: string; email: string; password: string }, origin: string) {
+  const { isApprovedAdminEmail } = await import("../admin/access");
+  const repo = await getRepo();
+  const email = normalizeEmail(input.email);
+  if (!(await isApprovedAdminEmail(email))) throw new ServiceError("This email address isn't approved for EstateAssistant admin access.", 403);
+  const existing = await getUserByEmail(email);
+  if (existing) {
+    if (!existing.email_verified_at && canDeliverEmail()) await sendVerificationEmail(existing, origin, "admin");
+    return { status: "exists" as const, verified: Boolean(existing.email_verified_at), emailConfigured: canDeliverEmail() };
+  }
+  const user = await repo.insertRow("users", {
+    email,
+    name: input.name.trim(),
+    password_hash: await hashPassword(input.password),
+    is_platform_admin: false,
+    email_verified_at: null,
+    last_login_at: null,
+  });
+  if (!canDeliverEmail()) return { status: "created" as const, verified: false, emailConfigured: false, userId: user.id };
+  await sendVerificationEmail(user, origin, "admin");
+  return { status: "created" as const, verified: false, emailConfigured: true, userId: user.id };
+}
+
+/** Admin sign-in: correct password, confirmed email and an approved, unrevoked grant. */
+export async function adminSignIn(emailInput: string, password: string, origin: string): Promise<{ user: User; orgId: string | null }> {
+  const { isApprovedAdminEmail, isPlatformAdminUser } = await import("../admin/access");
+  const user = await getUserByEmail(emailInput);
+  if (!user || !(await verifyPassword(password, user.password_hash))) throw new ServiceError("Email or password is incorrect.", 401);
+  if (!user.email_verified_at) {
+    if (!(await isApprovedAdminEmail(user.email))) throw new ServiceError("This account doesn't have admin access.", 403);
+    if (!canDeliverEmail()) throw new ServiceError(`Confirm your email before signing in. ${EMAIL_NOT_CONFIGURED_MESSAGE}`, 403, { code: "email_not_configured" });
+    await sendVerificationEmail(user, origin, "admin");
+    throw new ServiceError("Confirm your email before signing in. We've sent you a new confirmation link.", 403, { code: "unverified" });
+  }
+  if (!(await isPlatformAdminUser(user))) throw new ServiceError("This account doesn't have admin access.", 403);
+  // Keep a company session if they also belong to one; otherwise an admin-only session.
+  const repo = await getRepo();
+  const [membership] = await repo.selectRows("memberships", { match: { user_id: user.id }, order: { field: "created_at", ascending: true }, limit: 1 });
+  return { user, orgId: membership?.org_id ?? null };
+}
+
+/* ----------------------------- Password reset ----------------------------- */
+
+/**
+ * Email a one-time reset link (30 minutes). The response never reveals
+ * whether an account exists.
+ */
+export async function requestPasswordReset(emailInput: string, origin: string, audience: "admin" | "customer") {
+  if (!canDeliverEmail()) throw new ServiceError(EMAIL_NOT_CONFIGURED_MESSAGE, 503, { code: "email_not_configured" });
+  const user = await getUserByEmail(emailInput);
+  if (!user) return { ok: true };
+  const repo = await getRepo();
+  const token = newToken();
+  const row = await repo.insertRow("login_tokens", { user_id: user.id, token_hash: hashToken(token), expires_at: new Date(Date.now() + 30 * 60_000).toISOString(), used_at: null, purpose: "reset_password", email_delivered: false });
+  const result = await sendLinkEmail({
+    to: user.email,
+    subject: "Reset your EstateAssistant password",
+    intro: "Use this link to choose a new password. It works once and expires in 30 minutes. If you didn't ask for this, you can ignore this email.",
+    action: "Choose a new password",
+    link: `${origin}${audience === "admin" ? "/admin/reset" : "/reset-password"}?token=${token}`,
+  });
+  if (result.delivered) await repo.updateRow("login_tokens", row.id, { email_delivered: true });
+  return { ok: true };
+}
+
+/** Set a new password from a reset link. Signs the account out everywhere. */
+export async function resetPassword(token: string, password: string): Promise<User> {
+  const repo = await getRepo();
+  const [row] = await repo.selectRows("login_tokens", { match: { token_hash: hashToken(token) }, limit: 1 });
+  if (!row || row.purpose !== "reset_password" || !row.email_delivered || row.used_at || row.expires_at < new Date().toISOString())
+    throw new ServiceError("This reset link has expired or was already used. Ask for a new one.", 400);
+  await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
+  const user = await repo.getRow("users", row.user_id);
+  if (!user) throw new ServiceError("Account not found.", 400);
+  await repo.deleteRows("sessions", { user_id: user.id }); // old sessions end
+  // The link reached their inbox, which also confirms the address.
+  return repo.updateRow("users", user.id, { password_hash: await hashPassword(password), ...(user.email_verified_at ? {} : { email_verified_at: new Date().toISOString() }) });
 }

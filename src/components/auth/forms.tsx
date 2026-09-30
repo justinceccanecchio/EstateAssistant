@@ -85,9 +85,14 @@ export function SignInForm({ next }: { next?: string }) {
           <Button type="submit" className="w-full" loading={pw.busy}>
             Sign in
           </Button>
-          <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMode("magic")}>
-            Email me a sign-in link instead
-          </button>
+          <div className="flex flex-wrap justify-between gap-2">
+            <button type="button" className="text-sm font-medium text-brand-700 hover:underline" onClick={() => setMode("magic")}>
+              Email me a sign-in link instead
+            </button>
+            <Link href="/forgot-password" className="text-sm text-stone-600 hover:underline">
+              Forgot password?
+            </Link>
+          </div>
         </form>
       ) : sent ? (
         <div className="rounded-lg bg-brand-50 p-4 text-sm text-stone-800" role="status">

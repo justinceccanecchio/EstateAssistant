@@ -5,6 +5,8 @@ const PORT = Number(process.env.E2E_PORT) || 3217;
 // Approved admin addresses for the test server. Real addresses can be supplied at run time
 // (E2E_ADMIN_EMAILS) so they never need to be committed; placeholders otherwise.
 export const E2E_ADMIN_EMAILS = process.env.E2E_ADMIN_EMAILS || "admin-one@admins.test,admin-two@admins.test,admin-three@admins.test";
+// Approved addresses used by the admin onboarding test (/admin/signin → Create admin account).
+export const E2E_ONBOARD_EMAILS = process.env.E2E_ONBOARD_EMAILS || "onboard-one@admins.test,onboard-two@admins.test,onboard-three@admins.test";
 
 /**
  * E2E tests run against a production build with the deterministic mock AI
@@ -44,7 +46,7 @@ export default defineConfig({
       EMAIL_TRANSPORT: "outbox",
       // The suite creates many accounts from one address; real servers keep the default of 10/hour.
       SIGNUP_LIMIT_PER_HOUR: "1000",
-      PLATFORM_ADMIN_EMAILS: E2E_ADMIN_EMAILS,
+      PLATFORM_ADMIN_EMAILS: `${E2E_ADMIN_EMAILS},${E2E_ONBOARD_EMAILS}`,
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",

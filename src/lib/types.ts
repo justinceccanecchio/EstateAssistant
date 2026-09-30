@@ -154,7 +154,8 @@ export interface Session {
   id: string;
   token_hash: string;
   user_id: string;
-  org_id: string;
+  /** The company this session works in; null for a platform admin without a company. */
+  org_id: string | null;
   expires_at: string;
   created_at: string;
 }
@@ -178,7 +179,7 @@ export interface LoginToken {
   expires_at: string;
   used_at: string | null;
   /** "login" (magic link) or "verify_email". Missing = login (older rows). */
-  purpose?: "login" | "verify_email";
+  purpose?: "login" | "verify_email" | "reset_password";
   /** True only when the link was actually sent by email — the only proof of owning the address. */
   email_delivered?: boolean;
   created_at: string;

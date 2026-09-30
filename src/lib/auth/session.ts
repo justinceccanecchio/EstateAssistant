@@ -13,7 +13,8 @@ const cookieOpts = (expires: Date) => ({
 });
 
 /** Create a session row and set the httpOnly cookie (route handlers / server actions only). */
-export async function startSession(userId: string, orgId: string, opts: { demo?: boolean } = {}) {
+/** orgId null = a platform-admin session without a customer company. */
+export async function startSession(userId: string, orgId: string | null, opts: { demo?: boolean } = {}) {
   const repo = await getRepo();
   const token = newToken();
   const expires = new Date(Date.now() + (opts.demo ? DEMO_SESSION_HOURS * 3600_000 : SESSION_DAYS * 86_400_000));
@@ -44,7 +45,7 @@ async function validSession(token: string | undefined) {
  * Before entering the demo company: keep a real session aside (untouched in
  * the database) so Exit demo can restore it. A previous demo session is ended.
  */
-export async function setAsideSessionForDemo(isDemoCompany: (orgId: string) => Promise<boolean>) {
+export async function setAsideSessionForDemo(isDemoCompany: (orgId: string | null) => Promise<boolean>) {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   const session = await validSession(token);
@@ -58,7 +59,7 @@ export async function setAsideSessionForDemo(isDemoCompany: (orgId: string) => P
 }
 
 /** Leave the demo: end the demo session and restore the real one if there was one. Returns true if restored. */
-export async function exitDemo(isDemoCompany: (orgId: string) => Promise<boolean>): Promise<boolean> {
+export async function exitDemo(isDemoCompany: (orgId: string | null) => Promise<boolean>): Promise<boolean> {
   const jar = await cookies();
   const current = await validSession(jar.get(SESSION_COOKIE)?.value);
   if (current && !(await isDemoCompany(current.org_id))) return true; // already in a real company
