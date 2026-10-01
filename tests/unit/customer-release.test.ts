@@ -72,6 +72,24 @@ describe("AI estimate when there are no comparables", () => {
     expect(await repo.listComparables(item.id)).toHaveLength(0); // nothing invented
   });
 
+  it("when listings were found but none is selected, it says so instead of 'none found'", async () => {
+    const ws = await repo.createWorkspace({ name: "Found Co", plan: "trial", subscription_status: "trialing" });
+    const sale = await repo.createSale({ workspace_id: ws.id, name: "P", address: null, city: null, state: null, zip: null, start_date: null, end_date: null, notes: null });
+    const [item] = await repo.createItems(sale.id, ws.id, [
+      { client_request_id: null, fields: { title: "Countertop microwave", status: "needs_review", ai_draft: { value_estimate: { low: 20, high: 40, confidence: "low", reasoning: "" } } as never } },
+    ]);
+    const listing = (price: number) => ({
+      item_id: item.id, source_name: "eBay", source_type: "ebay" as const, retrieval_method: "ebay_browse_api", title: "Countertop microwave", url: null, image_url: null,
+      price_type: "asking" as const, price, currency: "USD", shipping: null, buyer_premium: null, location: null, sale_date: null, condition: null, notes: null,
+      verified: false, match_score: 0.9, included: false, external_id: null,
+    });
+    await repo.addComparables([listing(55), listing(65)]);
+    const { pricing, provider } = await svc.generatePricing(item.id);
+    expect(provider).toBe("ai_estimate");
+    expect(pricing.warnings[0]).toMatch(/2 listings were found but none are selected for pricing yet/);
+    expect(pricing.warnings.join(" ")).not.toMatch(/No comparable sales were found|No usable comparable/);
+  });
+
   it("without an estimate or comparables it says there isn't enough evidence", async () => {
     const ws = await repo.createWorkspace({ name: "None Co", plan: "trial", subscription_status: "trialing" });
     const sale = await repo.createSale({ workspace_id: ws.id, name: "P", address: null, city: null, state: null, zip: null, start_date: null, end_date: null, notes: null });
@@ -105,5 +123,19 @@ describe("uploads and sign-in", () => {
     expect(safeNext("//evil.example")).toBe("/dashboard");
     expect(safeNext("/api/auth/signout")).toBe("/dashboard");
     expect(safeNext(undefined, "/projects/new")).toBe("/projects/new");
+  });
+});
+
+describe("saved pricing warnings reflect the listings found now", () => {
+  it("replaces an old 'none found' warning with the number of unselected listings", async () => {
+    const { currentPricingWarnings } = await import("@/lib/pricing/engine");
+    const comp = (included: boolean) => ({ id: crypto.randomUUID(), item_id: "i", ref_number: 1, source_name: "eBay", source_type: "ebay", retrieval_method: "ebay_browse_api", title: "x", url: null, image_url: null, price_type: "asking", price: 50, currency: "USD", shipping: null, buyer_premium: null, location: null, sale_date: null, condition: null, notes: null, verified: false, match_score: 0.9, included, external_id: null, created_at: "" }) as never;
+    const old = ["No comparable sales were found. Treat this as a starting point: check it, or add a comparable you trust.", "Condition is unknown."];
+    expect(currentPricingWarnings(old, [comp(false), comp(false), comp(false)])).toEqual([
+      '3 listings were found but none are selected for pricing yet. Tick "Use for pricing" on the ones that match this item, then choose Update suggestion.',
+      "Condition is unknown.",
+    ]);
+    expect(currentPricingWarnings(old, [])).toEqual(old); // genuinely none found: unchanged
+    expect(currentPricingWarnings(old, [comp(true)])).toEqual(old); // a selected listing: the suggestion is re-run instead
   });
 });

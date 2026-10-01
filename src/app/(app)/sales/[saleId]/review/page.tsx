@@ -4,6 +4,7 @@ import { BatchReview, type ReviewItem } from "@/components/review/batch-review";
 import { getRepo } from "@/lib/db";
 import { photoUrl } from "@/lib/photo-url";
 import { requireSale } from "@/lib/queries";
+import { currentPricingWarnings, summarizeComparables } from "@/lib/pricing/engine";
 import { isPricingStale } from "@/lib/pricing/fingerprint";
 import { isActionable } from "@/lib/status";
 import type { Comparable, EvidenceSnapshot } from "@/lib/types";
@@ -33,7 +34,7 @@ export default async function ReviewPage({ params, searchParams }: PageProps<"/s
       const run = (await repo.listPricingRuns(i.id)).find((r) => r.id === i.latest_pricing_run_id);
       used = (run?.evidence ?? []).filter((e) => e.used);
     }
-    queue.push({ ...i, photoUrls: photosByItem.get(i.id) ?? [], pricingStale: stale, usedEvidence: used });
+    queue.push({ ...i, pricing_warnings: currentPricingWarnings(i.pricing_warnings, itemComps), photoUrls: photosByItem.get(i.id) ?? [], pricingStale: stale, usedEvidence: used, foundListings: summarizeComparables(itemComps).unselected });
   }
   const analyzing = items.filter((i) => i.status === "analyzing").map((i) => ({ id: i.id, item_number: i.item_number, label: i.title ?? i.quick_label ?? "Untitled item" }));
 

@@ -2,6 +2,7 @@ import { ItemHistory } from "@/components/items/item-history";
 import { ItemWorkspace } from "@/components/items/item-workspace";
 import { PresenceNotice } from "@/components/presence/presence-notice";
 import { configuredProviders } from "@/lib/comps";
+import { currentPricingWarnings } from "@/lib/pricing/engine";
 import { activeAiProvider, env } from "@/lib/env";
 import { itemNumber } from "@/lib/format";
 import { getItemPage } from "@/lib/queries";
@@ -29,7 +30,7 @@ export default async function ItemPage({ params, searchParams }: PageProps<"/sal
     <ItemWorkspace
       key={data.item.id}
       sale={{ id: data.sale.id, name: data.sale.name, is_demo: data.sale.is_demo }}
-      item={data.item}
+      item={{ ...data.item, pricing_warnings: currentPricingWarnings(data.item.pricing_warnings, data.comparables) }}
       photos={data.photos}
       comparables={data.comparables}
       latestRun={data.latestPricingRun}

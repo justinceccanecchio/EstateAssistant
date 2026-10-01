@@ -17,7 +17,7 @@ import type { ItemPatch } from "../db/repository";
 import { AI_NOT_CONFIGURED_MESSAGE, env } from "../env";
 import { formatMoney, itemNumber, saleLocation, sanitizeUrl } from "../format";
 import { currentFingerprint, isPricingStale, pricingInputs } from "../pricing/fingerprint";
-import { applyPricingGuardrails, evidenceSnapshot, evidenceWarnings, insufficientResult, rulesRecommendation, summarizeComparables } from "../pricing/engine";
+import { applyPricingGuardrails, evidenceSnapshot, evidenceWarnings, insufficientResult, rulesRecommendation, summarizeComparables, unselectedWarning } from "../pricing/engine";
 import { tagFriendly } from "../pricing/round";
 import type { ComparableInput, UpdateItemInput } from "../schemas";
 import { canTransition, reviewStatusFor } from "../status";
@@ -691,7 +691,9 @@ export async function generatePricing(
       suggested_tag_price: tagFriendly((estimate.low + estimate.high) / 2),
       evidence_quality: "weak",
       rationale: `AI estimate from the photos and general knowledge — not based on comparable sales.${estimate.reasoning ? ` ${estimate.reasoning}` : ""}`,
-      warnings: ["No comparable sales were found. Treat this as a starting point: check it, or add a comparable you trust.", ...base.warnings.filter((w) => !/No usable comparable/i.test(w))],
+      warnings: summary.unselected
+        ? [`AI estimate only. ${unselectedWarning(summary.unselected)}`, ...base.warnings.filter((w) => w !== unselectedWarning(summary.unselected))]
+        : ["No comparable sales were found. Treat this as a starting point: check it, or add a comparable you trust.", ...base.warnings.filter((w) => !/No usable comparable/i.test(w))],
     };
     providerName = "ai_estimate";
     model = null;

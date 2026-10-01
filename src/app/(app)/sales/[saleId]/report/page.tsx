@@ -8,6 +8,7 @@ import { CONDITION_LABELS, formatDateRange, formatMoney, formatRange, itemNumber
 import { photoUrl } from "@/lib/photo-url";
 import { primaryPhotos, requireSale } from "@/lib/queries";
 import { STATUS_LABELS } from "@/lib/status";
+import { currentPricingWarnings } from "@/lib/pricing/engine";
 import { isPricingStale } from "@/lib/pricing/fingerprint";
 import type { Comparable } from "@/lib/types";
 
@@ -113,7 +114,7 @@ export default async function ReportPage({ params, searchParams }: PageProps<"/s
                         {i.pricing_rationale ? <p className="mt-2 text-stone-700">{i.pricing_rationale}</p> : null}
                         {i.pricing_warnings.length ? (
                           <ul className="mt-2 list-disc pl-5 text-amber-900">
-                            {i.pricing_warnings.map((w) => (
+                            {currentPricingWarnings(i.pricing_warnings, itemComps).map((w) => (
                               <li key={w}>{w}</li>
                             ))}
                           </ul>

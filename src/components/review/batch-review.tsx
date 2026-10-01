@@ -21,7 +21,7 @@ import { CONDITION_LABELS, formatMoney, formatRange, itemNumber } from "@/lib/fo
 import { compRef } from "@/lib/pricing/engine";
 import type { EvidenceSnapshot, Item } from "@/lib/types";
 
-export type ReviewItem = Item & { photoUrls: string[]; pricingStale: boolean; usedEvidence: EvidenceSnapshot[] };
+export type ReviewItem = Item & { photoUrls: string[]; pricingStale: boolean; usedEvidence: EvidenceSnapshot[]; foundListings: number };
 
 interface CardHandle {
   flush: () => Promise<boolean>;
@@ -390,6 +390,11 @@ const ReviewCard = forwardRef<
                   </li>
                 ))}
               </ul>
+            ) : null}
+            {!item.usedEvidence.length && item.foundListings > 0 ? (
+              <Link href={`/sales/${item.sale_id}/items/${item.id}?from=review`} className="mt-2 inline-flex min-h-10 items-center text-sm font-medium text-brand-700 hover:underline" data-testid="review-found-listings">
+                See the {item.foundListings} listing{item.foundListings === 1 ? "" : "s"} found and choose matches
+              </Link>
             ) : null}
           </div>
 

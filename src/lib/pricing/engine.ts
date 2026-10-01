@@ -70,6 +70,8 @@ export interface CompSummary {
   sold: ComparableAssessment[];
   asking: ComparableAssessment[];
   unknownType: number;
+  /** Found listings with a usable price that nobody has selected for pricing yet. */
+  unselected: number;
   nonUsd: number;
   demoOnly: boolean;
   withShipping: number;
@@ -85,6 +87,7 @@ export function summarizeComparables(comps: Comparable[]): CompSummary {
     sold: usable.filter((a) => a.kind === "sold"),
     asking: usable.filter((a) => a.kind === "asking"),
     unknownType: assessed.filter((a) => a.comp.included && a.kind === "unknown").length,
+    unselected: assessed.filter((a) => !a.comp.included && a.kind !== "unknown" && a.comp.price != null && a.comp.price > 0 && (a.comp.currency || PRICING_CURRENCY).toUpperCase() === PRICING_CURRENCY).length,
     nonUsd: comps.filter((c) => (c.currency || PRICING_CURRENCY).toUpperCase() !== PRICING_CURRENCY).length,
     demoOnly: usable.length > 0 && usable.every((a) => a.comp.source_type === "demo_fixture"),
     withShipping: usable.filter((a) => (a.comp.shipping ?? 0) > 0).length,
@@ -116,10 +119,31 @@ export function capEvidence(value: EvidenceQuality, cap: EvidenceQuality): Evide
   return EVIDENCE_RANK[value] > EVIDENCE_RANK[cap] ? cap : value;
 }
 
+/** Listings were found, but none counts until someone confirms it matches this item. */
+export function unselectedWarning(count: number): string {
+  return `${count} listing${count === 1 ? " was" : "s were"} found but none ${count === 1 ? "is" : "are"} selected for pricing yet. Tick "Use for pricing" on the ones that match this item, then choose Update suggestion.`;
+}
+
+const UNSELECTED_RE = /\d+ listings? (?:was|were) found but none (?:is|are) selected for pricing yet\. Tick "Use for pricing" on the ones that match this item, then choose Update suggestion\./;
+const NONE_FOUND_RE = /^(?:No comparable sales were found\..*|No usable comparable prices yet\.)$/;
+
+/**
+ * Saved warnings describe the comparables as they were when the suggestion was made.
+ * When listings are found but none is selected, show the current count rather than
+ * "none found" (suggestions saved before this wording existed said that).
+ */
+export function currentPricingWarnings(warnings: string[], comps: Comparable[]): string[] {
+  const summary = summarizeComparables(comps);
+  if (summary.usable.length || !summary.unselected) return warnings;
+  const now = unselectedWarning(summary.unselected);
+  return [...new Set(warnings.map((w) => (NONE_FOUND_RE.test(w) ? now : w.replace(UNSELECTED_RE, now))))];
+}
+
 /** Plain-language warnings shown with every recommendation. Deterministic, never AI-written. */
 export function evidenceWarnings(item: Pick<Item, "condition" | "functional_status" | "quantity" | "specialist_review" | "category">, summary: CompSummary): string[] {
   const warnings: string[] = [];
-  if (summary.usable.length === 0) warnings.push("No usable comparable prices yet.");
+  if (summary.usable.length === 0 && summary.unselected > 0) warnings.push(unselectedWarning(summary.unselected));
+  else if (summary.usable.length === 0) warnings.push("No usable comparable prices yet.");
   else if (summary.sold.length === 0) warnings.push("No verified sold prices found — based on asking prices only.");
   if (summary.demoOnly) warnings.push("Demo data only — these comparables are not real market evidence.");
   if (summary.unknownType > 0)
