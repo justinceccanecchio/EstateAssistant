@@ -1,5 +1,6 @@
 "use client";
 
+import type { AiProviderKind } from "@/lib/env";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -34,7 +35,7 @@ export interface ItemWorkspaceProps {
   latestRun: PricingRun | null;
   nav: { prev: string | null; next: string | null; nextNeedingReview: string | null; position: number; total: number };
   externalSources: string[];
-  aiProvider: "anthropic" | "mock" | "none";
+  aiProvider: AiProviderKind;
   staleMs: number;
   maxAnalysisPhotos: number;
   fromReview: boolean;

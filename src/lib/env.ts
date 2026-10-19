@@ -11,6 +11,14 @@ export const env = {
   anthropicModel: process.env.ANTHROPIC_MODEL?.trim() || "claude-opus-5",
   anthropicEffort: (process.env.ANTHROPIC_EFFORT?.trim() || "medium") as "low" | "medium" | "high",
   aiProvider: process.env.AI_PROVIDER?.trim().toLowerCase() || "",
+  /** Qwen on Alibaba Cloud Model Studio (DashScope). */
+  qwenKey: (process.env.QWEN_API_KEY ?? process.env.DASHSCOPE_API_KEY)?.trim() || "",
+  qwenModel: process.env.QWEN_MODEL?.trim() || "qwen3-vl-plus",
+  qwenBaseUrl: (process.env.QWEN_BASE_URL?.trim() || "https://dashscope-intl.aliyuncs.com/compatible-mode/v1").replace(/\/$/, ""),
+  qwenPrices:
+    Number(process.env.QWEN_PRICE_INPUT) > 0 && Number(process.env.QWEN_PRICE_OUTPUT) > 0
+      ? { input: Number(process.env.QWEN_PRICE_INPUT), output: Number(process.env.QWEN_PRICE_OUTPUT) }
+      : null,
   ebayClientId: process.env.EBAY_CLIENT_ID?.trim() || "",
   ebayClientSecret: process.env.EBAY_CLIENT_SECRET?.trim() || "",
   ebayMarketplace: process.env.EBAY_MARKETPLACE_ID?.trim() || "EBAY_US",
@@ -62,17 +70,29 @@ export const analysisDailyLimit = () => Math.max(1, Number(process.env.ANALYSIS_
 export const isStripeConfigured = () => Boolean(env.stripeSecretKey);
 export const isEmailConfigured = () => Boolean(env.resendApiKey);
 
-/** Which AI provider handles analysis. "mock" is deterministic and offline. */
+export type AiProviderKind = "anthropic" | "qwen" | "mock" | "none";
+
 /**
- * Which AI provider handles analysis. The offline "mock" analyzer only runs
- * when explicitly requested (AI_PROVIDER=mock, for tests and development) —
- * it never stands in silently for real analysis. Without an API key the
- * answer is "none" and analysis explains how to set it up.
+ * Which AI provider handles analysis. AI_PROVIDER picks one explicitly
+ * ("anthropic", "qwen" or "mock"); otherwise Anthropic is used when its key is
+ * set, then Qwen. The offline "mock" analyzer only runs when explicitly
+ * requested (tests and development) — it never stands in silently for real
+ * analysis. Without a key for the chosen service the answer is "none" and
+ * analysis explains how to set it up.
  */
-export function activeAiProvider(): "anthropic" | "mock" | "none" {
+export function activeAiProvider(): AiProviderKind {
   if (env.aiProvider === "mock") return "mock";
-  return env.anthropicKey ? "anthropic" : "none";
+  if (env.aiProvider === "qwen") return env.qwenKey ? "qwen" : "none";
+  if (env.aiProvider === "anthropic") return env.anthropicKey ? "anthropic" : "none";
+  if (env.anthropicKey) return "anthropic";
+  return env.qwenKey ? "qwen" : "none";
 }
 
+/** A real AI service (not the offline test analyzer) reads the photos. */
+export const realAiActive = () => {
+  const ai = activeAiProvider();
+  return ai === "anthropic" || ai === "qwen";
+};
+
 export const AI_NOT_CONFIGURED_MESSAGE =
-  "AI analysis isn't set up on this server yet, so nothing was analyzed. Your photos are saved. An administrator needs to add an Anthropic API key (ANTHROPIC_API_KEY); then choose Analyze again.";
+  "AI analysis isn't set up on this server yet, so nothing was analyzed. Your photos are saved. An administrator needs to add an AI API key (ANTHROPIC_API_KEY, or QWEN_API_KEY with AI_PROVIDER=qwen); then choose Analyze again.";

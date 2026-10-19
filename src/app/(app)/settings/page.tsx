@@ -63,7 +63,7 @@ export default async function SettingsPage() {
             </ul>
             {s.checkable ? (
               <div className="mt-3">
-                <CheckButton target={s.id as "anthropic" | "supabase" | "ebay"} />
+                <CheckButton target={s.id as "anthropic" | "qwen" | "supabase" | "ebay"} />
               </div>
             ) : null}
           </Card>

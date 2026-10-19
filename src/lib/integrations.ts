@@ -23,12 +23,23 @@ export function integrationStatuses(): IntegrationStatus[] {
       id: "anthropic",
       name: "Anthropic (Claude vision)",
       state: env.anthropicKey ? (ai === "anthropic" ? "configured" : "demo") : "missing",
-      stateLabel: env.anthropicKey ? (ai === "anthropic" ? "Configured" : "Key present — mock forced by AI_PROVIDER") : "Missing API key",
+      stateLabel: env.anthropicKey ? (ai === "anthropic" ? "Configured" : `Key present — not in use (AI_PROVIDER=${env.aiProvider})`) : "Missing API key",
       enables: "Reads item photos and drafts titles, descriptions, identifiers and search terms; weighs comparables for price suggestions.",
       details: env.anthropicKey
         ? [`Model: ${env.anthropicModel}`, `Effort: ${env.anthropicEffort}`]
         : ["Without a key, photos can be uploaded and organized, but Analyze explains that AI isn't set up. Prices can still be calculated from comparables you add."],
       checkable: Boolean(env.anthropicKey),
+    },
+    {
+      id: "qwen",
+      name: "Qwen (Alibaba Cloud vision)",
+      state: env.qwenKey ? (ai === "qwen" ? "configured" : "demo") : "missing",
+      stateLabel: env.qwenKey ? (ai === "qwen" ? "Configured — in use" : "Key present — not in use (set AI_PROVIDER=qwen)") : "Not connected",
+      enables: "Alternative to Anthropic: reads item photos and drafts the same fields, and weighs comparables for price suggestions.",
+      details: env.qwenKey
+        ? [`Model: ${env.qwenModel}`, `Endpoint: ${new URL(env.qwenBaseUrl).host}`, env.qwenPrices ? `Cost tracking: $${env.qwenPrices.input} / $${env.qwenPrices.output} per million tokens` : "Cost per analysis isn't tracked (set QWEN_PRICE_INPUT and QWEN_PRICE_OUTPUT)."]
+        : ["Optional. Set QWEN_API_KEY and AI_PROVIDER=qwen to use Qwen instead of Anthropic."],
+      checkable: Boolean(env.qwenKey),
     },
     {
       id: "supabase",

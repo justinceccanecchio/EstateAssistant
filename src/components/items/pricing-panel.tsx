@@ -1,5 +1,6 @@
 "use client";
 
+import type { AiProviderKind } from "@/lib/env";
 import { useState } from "react";
 import { AlertTriangle, History, Info, Plus, RefreshCw, Search } from "lucide-react";
 import { EvidenceMeter } from "@/components/status-badge";
@@ -34,7 +35,7 @@ export function PricingPanel({
   stale: boolean;
   staleChanges: string[];
   externalSources: string[];
-  aiProvider: "anthropic" | "mock" | "none";
+  aiProvider: AiProviderKind;
   onItem: (i: Item) => void;
   onComparables: (c: Comparable[]) => void;
   /** Save pending edits before pricing so the suggestion uses them. */
@@ -177,7 +178,7 @@ export function PricingPanel({
               ) : null}
             </div>
           ) : null}
-          {pricing && aiProvider === "anthropic" && usable.length ? <p className="mt-2 text-xs text-stone-500">Weighing your comparables — this can take up to a minute.</p> : null}
+          {pricing && (aiProvider === "anthropic" || aiProvider === "qwen") && usable.length ? <p className="mt-2 text-xs text-stone-500">Weighing your comparables — this can take up to a minute.</p> : null}
           <details className="mt-3 text-xs text-stone-600">
             <summary className="cursor-pointer font-medium text-stone-700">How this is calculated</summary>
             <p className="mt-1">These are prototype assumptions, not validated market data:</p>

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/client/api";
 
-export function CheckButton({ target }: { target: "anthropic" | "supabase" | "ebay" }) {
+export function CheckButton({ target }: { target: "anthropic" | "qwen" | "supabase" | "ebay" }) {
   const [state, setState] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   return (

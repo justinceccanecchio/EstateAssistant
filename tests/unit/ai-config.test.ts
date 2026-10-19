@@ -8,6 +8,8 @@ const dataDir = mkdtempSync(path.join(os.tmpdir(), "ea-noai-"));
 process.env.DATA_DIR = dataDir;
 delete process.env.AI_PROVIDER;
 delete process.env.ANTHROPIC_API_KEY;
+delete process.env.QWEN_API_KEY;
+delete process.env.DASHSCOPE_API_KEY;
 process.env.DEMO_SEED = "false";
 delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 delete process.env.SUPABASE_SERVICE_ROLE_KEY;

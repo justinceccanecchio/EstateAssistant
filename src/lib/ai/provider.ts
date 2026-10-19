@@ -61,7 +61,7 @@ export type AiErrorCode =
   | "unknown";
 
 const USER_MESSAGES: Record<AiErrorCode, string> = {
-  auth: "The AI service rejected the API key. Check ANTHROPIC_API_KEY, then retry.",
+  auth: "The AI service rejected the API key. Check the AI key in the server settings, then retry.",
   rate_limit: "The AI service is busy or the usage quota was reached. Wait a minute, then retry.",
   timeout: "The AI service took too long to respond. Retry analysis.",
   unavailable: "The AI service is temporarily unavailable. Retry in a moment.",
