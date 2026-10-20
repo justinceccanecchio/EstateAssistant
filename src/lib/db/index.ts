@@ -22,6 +22,10 @@ function createBackend(): Backend {
     const repo = new SupabaseRepository(env.supabaseUrl, env.supabaseServiceKey);
     return { repo, storage: new SupabasePhotoStorage(repo.client), seeded: null, key: configKey() };
   }
+  if (process.env.VERCEL && process.env.ALLOW_TEMPORARY_STORAGE?.trim() !== "true") {
+    // On Vercel the local file store lives in /tmp, which is wiped between requests: customer data would silently disappear.
+    throw new Error("Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY for this deployment (local file storage is not kept on Vercel).");
+  }
   const dir = path.resolve(env.dataDir);
   return { repo: new LocalRepository(dir), storage: new LocalPhotoStorage(path.join(dir, "photos")), seeded: null, key: configKey() };
 }

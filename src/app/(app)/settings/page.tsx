@@ -61,7 +61,7 @@ export default async function SettingsPage() {
                 <li key={d}>{d}</li>
               ))}
             </ul>
-            {s.checkable ? (
+            {s.checkable && ctx.isPlatformAdmin ? (
               <div className="mt-3">
                 <CheckButton target={s.id as "anthropic" | "qwen" | "supabase" | "ebay"} />
               </div>

@@ -179,7 +179,7 @@ export async function createInvite(ctx: RequestContext, company: Workspace, inpu
     email,
     role: input.role,
     token_hash: hashToken(token),
-    invited_by: ctx.userId ?? "",
+    invited_by: ctx.userId ?? null,
     expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
     accepted_at: null,
   });

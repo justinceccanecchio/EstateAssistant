@@ -23,7 +23,8 @@ export const isOutboxTransport = () => process.env.EMAIL_TRANSPORT?.trim() === "
 export const canDeliverEmail = () => isEmailConfigured() || isOutboxTransport();
 
 export async function sendLinkEmail(opts: { to: string; subject: string; intro: string; link: string; action: string }): Promise<EmailResult> {
-  if (!isEmailConfigured() && isOutboxTransport()) {
+  // An explicit test transport always wins, so tests never send real email even if a key is present.
+  if (isOutboxTransport()) {
     const { getRepo } = await import("./db");
     await (await getRepo()).insertRow("email_outbox", { to: opts.to, subject: opts.subject, link: opts.link });
     return { delivered: true };

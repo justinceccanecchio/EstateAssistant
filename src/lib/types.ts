@@ -166,7 +166,7 @@ export interface Invite {
   email: string;
   role: Role;
   token_hash: string;
-  invited_by: string;
+  invited_by: string | null;
   expires_at: string;
   accepted_at: string | null;
   created_at: string;

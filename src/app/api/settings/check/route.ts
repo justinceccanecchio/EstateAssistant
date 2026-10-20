@@ -3,15 +3,19 @@ import { z } from "zod";
 import { getRepo } from "@/lib/db";
 import { ebayProvider } from "@/lib/comps/providers/ebay";
 import { env } from "@/lib/env";
+import { ProviderUnavailableError } from "@/lib/comps/types";
+import { ServiceError } from "@/lib/errors";
 import { route, readJson } from "@/lib/http";
 
 const Body = z.object({ target: z.enum(["anthropic", "qwen", "supabase", "ebay"]) });
 
 /**
- * Lightweight live checks. The Anthropic check retrieves model metadata
- * (no tokens used); the eBay check runs one small search.
+ * Lightweight live checks of the platform's own integrations, for platform
+ * admins only (customers can't change these keys). The Anthropic and Qwen
+ * checks read model lists (no tokens used); the eBay check runs one small search.
  */
 export const POST = route({ perm: "company_settings" }, async ({ ctx, req }) => {
+    if (!ctx.isPlatformAdmin) throw new ServiceError("Not found.", 404);
     const { target } = Body.parse(await readJson(req));
     try {
       if (target === "anthropic") {
@@ -42,6 +46,8 @@ export const POST = route({ perm: "company_settings" }, async ({ ctx, req }) => 
     } catch (err) {
       if (err instanceof Anthropic.AuthenticationError) return { ok: false, message: "The API key was rejected." };
       if (err instanceof Anthropic.NotFoundError) return { ok: false, message: `Model "${env.anthropicModel}" was not found for this key.` };
-      return { ok: false, message: err instanceof Error ? err.message : "Check failed." };
+      if (err instanceof ProviderUnavailableError) return { ok: false, message: err.message };
+      console.error(`Integration check (${target}) failed`, err);
+      return { ok: false, message: "Check failed. Details are in the server log." };
     }
 });

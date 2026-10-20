@@ -5,14 +5,13 @@ import { isDemoPath, readDemoAsset } from "@/lib/services/photos";
 /** Serve a stored photo. Storage stays private; ownership is checked here. */
 export async function GET(req: Request, ctx: RouteContext<"/api/photos/[photoId]">) {
   const { photoId } = await ctx.params;
-  const repo = await getRepo();
-  const photo = await repo.getPhoto(photoId);
-  if (!photo) return new Response("Not found", { status: 404 });
-  const item = await repo.getItem(photo.item_id);
-  // Photos are private to the company that owns them.
+  // Photos are private to the company that owns them. Signed-out requests learn nothing about which photos exist.
   const rc = await getSessionContext();
   if (!rc) return new Response("Sign in required", { status: 401 });
-  if (!item || item.workspace_id !== rc.workspaceId) return new Response("Not found", { status: 404 });
+  const repo = await getRepo();
+  const photo = await repo.getPhoto(photoId);
+  const item = photo ? await repo.getItem(photo.item_id) : null;
+  if (!photo || !item || item.workspace_id !== rc.workspaceId) return new Response("Not found", { status: 404 });
 
   if (isDemoPath(photo.storage_path)) {
     const svg = await readDemoAsset(photo.storage_path);

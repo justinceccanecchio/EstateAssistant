@@ -54,6 +54,12 @@ export default defineConfig({
       APP_URL: `http://localhost:${PORT}`,
       NEXT_PUBLIC_SUPABASE_URL: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
+      // Never use real services or keys from .env.local in tests.
+      RESEND_API_KEY: "",
+      ANTHROPIC_API_KEY: "",
+      QWEN_API_KEY: "",
+      DASHSCOPE_API_KEY: "",
+      CRON_SECRET: "",
       EBAY_CLIENT_ID: "",
       EBAY_CLIENT_SECRET: "",
       SEARCH_PROVIDER: "",

@@ -70,9 +70,10 @@ First-time Playwright setup: `npx playwright install chromium`.
 | --- | --- |
 | Sales, capture, multi-photo items, autosave, review, approval, tags, CSV, PDF/print reports | ✅ Implemented and covered by automated browser tests (local demo storage + mock AI) |
 | Local demo storage (`.data/`) | ✅ Implemented and tested |
-| Anthropic Claude vision + AI pricing | ⚠️ Implemented, **not verified against the live API** (no key was available). Request/response handling is tested against a local fake API server |
-| Supabase database + storage (incl. the second migration) | ⚠️ Implemented, **not verified against a live project** |
-| eBay Browse API (active listings → asking-price candidates) | ⚠️ Implemented, **not verified live** (no credentials) |
+| Anthropic Claude vision + AI pricing | ✅ Key and model check verified against the live API; request/response handling also tested against a local fake API server |
+| Qwen vision (Alibaba Cloud Model Studio) | ✅ One real photo analysis verified against the live international API; error handling tested against a local fake API server |
+| Supabase database + storage (all five migrations) | ⚠️ Implemented, **not verified against a live project** |
+| eBay Browse API (active listings → asking-price candidates) | ✅ Production authentication and live searches verified |
 | Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
 | Facebook Marketplace | Manual entry only (no public API) |
 | Demo sale ("Maple Street") | Demo data: illustrations and fixture comparables, labeled everywhere |
@@ -81,8 +82,8 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Estimates, client report + PDF, walkthrough, history-learned assumptions | ✅ Implemented; math unit-tested, report/PDF covered by Playwright |
 | Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
 | Stripe Checkout / portal / webhooks / overage meter | ⚠️ Implemented against the official SDK types, **not run against Stripe** (no keys). Demo mode uses a labeled simulator |
-| Email (Resend) for invites and magic links | ⚠️ Implemented, **not verified live**; demo mode shows links on screen |
-| Supabase migration `20261010000000_company_platform.sql` | ⚠️ Written, **not applied to a live project** |
+| Email (Resend) for invites, magic links, confirmation and password reset | ✅ Live delivery verified (Resend test sender; a verified domain is needed to email anyone else) |
+| Supabase migrations (all five, in `supabase/migrations/`) | ⚠️ Written and checked against the code, **not applied to a live project** |
 
 ---
 
@@ -185,7 +186,7 @@ tests/unit, tests/e2e        ← Vitest + Playwright
 
 ### Data model
 
-Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, then `20261010000000_company_platform.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, then `20261025000000_admin_accounts.sql`):
 
 | Table | Purpose |
 | --- | --- |
@@ -232,7 +233,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `APP_URL` | Base URL used in tag QR codes |
 | `DATA_DIR`, `DEMO_SEED` | Local demo storage location; auto-seed toggle |
 | `ANALYSIS_STALE_MS`, `QUEUE_WORKERS` | Job lease / Retry threshold (default 300000 ms); parallel queue workers per server (default 4) |
-| `CRON_SECRET` | Protects `GET /api/queue/tick` (Vercel Cron) |
+| `CRON_SECRET` | **Required in production.** Protects `GET /api/queue/tick` (Vercel Cron sends it automatically); without it the tick refuses to run |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email for invites and magic links (demo mode shows links on screen instead) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe billing (use test-mode keys) |
 | `STRIPE_PRICE_PROFESSIONAL`, `STRIPE_PRICE_BUSINESS`, `STRIPE_PRICE_OVERAGE`, `STRIPE_METER_EVENT` | Stripe price ids and the overage meter event name |
@@ -243,7 +244,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run the three migrations in order (SQL editor, or `supabase link` then `supabase db push`). They create the tables, the `create_item()`, `reserve_item_numbers()` and `claim_next_job()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
+2. Run all five migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit` and `email_outbox`), the `create_item()`, `reserve_item_numbers()` and `claim_next_job()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
 4. Optional: seed the demo company with `npm run db:seed` (its one-click sign-in only works in local demo mode, so on Supabase create your own company at `/signup`).
 5. Open **Settings** and use **Test connection** to confirm.
@@ -350,10 +351,12 @@ npm run test:e2e  # 28 Playwright tests (desktop + phone)
 
 ## Deploying to Vercel
 
-1. Import the repository in Vercel. The framework is detected as Next.js.
-2. Set the environment variables, including Supabase: **local demo storage is not persistent on Vercel**. It falls back to `/tmp`, which is wiped between invocations.
-3. Deploy. Analysis runs after the response via `after()` (Vercel `waitUntil`), with `maxDuration = 300` on the analyze route. Your plan must allow that duration, or lower `ANTHROPIC_EFFORT`.
-4. Set `APP_URL` to the deployed URL so tag QR codes point to the right place.
+1. Create the Supabase project and run all five migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
+2. Import the GitHub repository in Vercel. The framework is detected as Next.js.
+3. Set the environment variables (Production): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, the AI key(s) and `AI_PROVIDER`, the eBay keys, `RESEND_API_KEY` and `EMAIL_FROM` (an address on your verified domain), `APP_URL` (the public URL, used for tag QR codes), `CRON_SECRET` (any long random string), and `PLATFORM_ADMIN_EMAILS` if you want admins pre-approved. Leave `EMAIL_TRANSPORT`, `DEMO_SEED`, `ENABLE_DEMO_COMPANY` and `SIGNUP_LIMIT_PER_HOUR` unset.
+4. Deploy. Analysis runs after the response via `after()` (Vercel `waitUntil`), with `maxDuration = 300` on the analyze and queue routes. The `vercel.json` cron calls `/api/queue/tick` every minute to pick up queued or interrupted analyses; per-minute crons need a paid Vercel plan.
+5. Photos are resized in the browser to stay under Vercel's 4.5 MB request limit; a photo that can't be resized (for example HEIC in Chrome) and is still too large gets a clear "too large" message.
+6. Every push to `main` redeploys automatically; other branches get preview URLs.
 
 ---
 
