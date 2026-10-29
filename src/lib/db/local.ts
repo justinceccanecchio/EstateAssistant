@@ -245,6 +245,40 @@ export class LocalRepository implements Repository {
     });
   }
 
+  /**
+   * Leases are files created with O_EXCL in DATA_DIR/locks, so they also hold
+   * across separate local processes sharing the data folder. (Taking over an
+   * expired lease is best-effort here; production uses the Postgres function.)
+   */
+  async acquireLock(key: string, holder: string, ttlMs: number) {
+    const dir = path.join(this.dataDir, "locks");
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${key.replace(/[^\w.-]/g, "_")}.lock`);
+    const body = JSON.stringify({ holder, expiresAt: Date.now() + ttlMs });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await fs.writeFile(file, body, { flag: "wx" });
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        const current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "{}")) as { holder?: string; expiresAt?: number };
+        if (current.holder === holder) {
+          await fs.writeFile(file, body);
+          return true;
+        }
+        if ((current.expiresAt ?? 0) > Date.now()) return false;
+        // Expired (its server is gone): remove it and try once more; a racing taker loses the O_EXCL create.
+        await fs.rm(file, { force: true });
+      }
+    }
+    return false;
+  }
+  async releaseLock(key: string, holder: string) {
+    const file = path.join(this.dataDir, "locks", `${key.replace(/[^\w.-]/g, "_")}.lock`);
+    const current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "{}")) as { holder?: string };
+    if (current.holder === holder) await fs.rm(file, { force: true });
+  }
+
   reserveItemUsage(orgId: string, items: { itemId: string; saleId: string | null }[], opts: Parameters<Repository["reserveItemUsage"]>[2]) {
     // mutate() runs one change at a time, so check-and-reserve is atomic here.
     return this.mutate((d) => {

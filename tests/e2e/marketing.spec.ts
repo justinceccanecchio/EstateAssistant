@@ -57,3 +57,22 @@ test("the old public preview is gone and app pages require sign-in", async ({ pa
   await expect(page).toHaveURL(/\/signin/);
   expect((await request.get("/api/sales/abc/items")).status()).toBe(401);
 });
+
+test("sign-in forms never put a password in the address bar, even before scripts load", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  for (const path of ["/signin", "/signup", "/admin/signin"]) {
+    await page.goto(path);
+    await page.getByLabel(/^(Email|Work email)$/).fill("someone@example.test");
+    await page.getByLabel("Password").fill("not-in-the-url-123");
+    if (path === "/signup") {
+      await page.getByLabel("Business name").fill("No JS Co");
+      await page.getByLabel("Your name").fill("No JS");
+    }
+    await page.getByLabel("Password").press("Enter");
+    await page.waitForLoadState();
+    expect(page.url(), path).not.toContain("not-in-the-url");
+    expect(page.url(), path).not.toContain("password");
+  }
+  await context.close();
+});

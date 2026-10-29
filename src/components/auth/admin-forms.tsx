@@ -38,7 +38,7 @@ export function AdminSignInForm({ next }: { next?: string }) {
   const router = useRouter();
   const { submit, busy, error } = useForm<{ redirect: string }>("/api/admin/auth/signin");
   return (
-    <form
+    <form method="post"
       onSubmit={async (e) => {
         const r = await submit(e, { next });
         if (r) {
@@ -96,7 +96,7 @@ export function AdminCreateForm() {
       </div>
     );
   return (
-    <form
+    <form method="post"
       onSubmit={async (e) => {
         const r = await submit(e);
         if (r) setDone(r);
@@ -131,7 +131,7 @@ export function ForgotPasswordForm({ audience }: { audience: "admin" | "customer
       </p>
     );
   return (
-    <form
+    <form method="post"
       onSubmit={async (e) => {
         if (await submit(e, { audience })) setSent(true);
       }}
@@ -162,7 +162,7 @@ export function ResetPasswordForm({ token, signinHref }: { token: string; signin
       </p>
     );
   return (
-    <form
+    <form method="post"
       onSubmit={async (e) => {
         if (await submit(e, { token })) setDone(true);
       }}

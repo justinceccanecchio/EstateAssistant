@@ -146,6 +146,14 @@ export interface Repository {
    * items left and no paid choice). Reservations older than staleBefore with
    * no queued or running job are released first.
    */
+  /**
+   * Take a short lease on a key, shared by every server instance (billing
+   * changes). True if this holder now has it; an expired lease can be taken over.
+   */
+  acquireLock(key: string, holder: string, ttlMs: number): Promise<boolean>;
+  /** Release a lease, only if this holder still has it. */
+  releaseLock(key: string, holder: string): Promise<void>;
+
   reserveItemUsage(
     orgId: string,
     items: { itemId: string; saleId: string | null }[],

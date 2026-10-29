@@ -44,7 +44,7 @@ function FormError({ error }: { error: string | null }) {
 export function SignUpForm({ next }: { next?: string }) {
   const { submit, busy, error } = useSubmit("/api/auth/signup");
   return (
-    <form onSubmit={(e) => submit(e, { next })} className="space-y-4" noValidate>
+    <form method="post" onSubmit={(e) => submit(e, { next })} className="space-y-4" noValidate>
       <Field label="Business name" htmlFor="company">
         <Input id="company" name="company" autoComplete="organization" required />
       </Field>
@@ -74,7 +74,7 @@ export function SignInForm({ next }: { next?: string }) {
   return (
     <div className="space-y-6">
       {mode === "password" ? (
-        <form onSubmit={(e) => pw.submit(e, { next })} className="space-y-4" noValidate>
+        <form method="post" onSubmit={(e) => pw.submit(e, { next })} className="space-y-4" noValidate>
           <Field label="Email" htmlFor="email">
             <Input id="email" name="email" type="email" autoComplete="email" required />
           </Field>
@@ -107,7 +107,7 @@ export function SignInForm({ next }: { next?: string }) {
           ) : null}
         </div>
       ) : (
-        <form
+        <form method="post"
           onSubmit={async (e) => {
             const res = await magic.submit(e);
             if (res) setSent({ demoLink: res.demoLink ?? null });
@@ -134,7 +134,7 @@ export function SignInForm({ next }: { next?: string }) {
 export function MagicConsume({ token }: { token: string }) {
   const { submit, busy, error } = useSubmit("/api/auth/magic/consume");
   return (
-    <form onSubmit={(e) => submit(e, { token })} className="space-y-4">
+    <form method="post" onSubmit={(e) => submit(e, { token })} className="space-y-4">
       <FormError error={error} />
       <Button type="submit" className="w-full" loading={busy}>
         Sign in to EstateAssistant
@@ -152,7 +152,7 @@ export function AcceptInviteForm({ token, email, signedInAs }: { token: string; 
   const { submit, busy, error } = useSubmit("/api/auth/invite");
   const sameUser = signedInAs === email;
   return (
-    <form onSubmit={(e) => submit(e, { token })} className="space-y-4" noValidate>
+    <form method="post" onSubmit={(e) => submit(e, { token })} className="space-y-4" noValidate>
       {sameUser ? (
         <p className="text-sm text-stone-600">You&apos;re signed in as {email}.</p>
       ) : (
@@ -186,7 +186,7 @@ export function DemoRequestForm() {
       </p>
     );
   return (
-    <form
+    <form method="post"
       onSubmit={async (e) => {
         if (await submit(e)) setDone(true);
       }}

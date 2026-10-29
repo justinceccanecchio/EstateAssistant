@@ -109,6 +109,15 @@ export class SupabaseRepository implements Repository {
     const row = Array.isArray(data) ? data[0] : data;
     return (row ?? null) as AnalysisJob | null;
   }
+  async acquireLock(key: string, holder: string, ttlMs: number) {
+    const { data, error } = await this.client.rpc("acquire_billing_lock", { p_key: key, p_holder: holder, p_ttl_seconds: Math.max(1, Math.ceil(ttlMs / 1000)) });
+    if (error) throw new DatabaseError(`acquire lock: ${error.message}`);
+    return data === true;
+  }
+  async releaseLock(key: string, holder: string) {
+    const { error } = await this.client.rpc("release_billing_lock", { p_key: key, p_holder: holder });
+    if (error) throw new DatabaseError(`release lock: ${error.message}`);
+  }
   async reserveItemUsage(orgId: string, items: { itemId: string; saleId: string | null }[], opts: Parameters<Repository["reserveItemUsage"]>[2]) {
     if (!items.length) return {};
     // reserve_item_usage() locks the company row, so simultaneous requests on any server reserve one at a time.

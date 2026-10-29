@@ -138,7 +138,10 @@ export async function markItemCounted(ws: Workspace, item: Pick<Item, "id" | "sa
   let counted: ItemUsage | null = null;
   if (row) {
     if (row.status !== "reserved") return; // already counted: a re-analysis
-    counted = await repo.updateRow("item_usage", row.id, { status: "counted", counted_at: at });
+    // A paid item is charged under the plan in effect when its analysis succeeds (e.g. after a
+    // switch to Unlimited, an item reserved under pay per item isn't billed per item). Free stays free.
+    const charge = row.charge === "free" ? "free" : (paidCoverage(ws) ?? "legacy");
+    counted = await repo.updateRow("item_usage", row.id, { status: "counted", counted_at: at, charge });
   } else {
     const freeUsed = await repo.countRows("item_usage", { match: { org_id: ws.id, charge: "free" } });
     const charge = freeUsed < FREE_ITEMS ? "free" : (paidCoverage(ws) ?? "legacy");

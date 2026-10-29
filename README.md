@@ -81,9 +81,9 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Bulk import, analysis queue, bulk actions, paging, CSV import | ✅ Implemented; import → analyze → bulk approve covered by Playwright |
 | Estimates, client report + PDF, walkthrough, history-learned assumptions | ✅ Implemented; math unit-tested, report/PDF covered by Playwright |
 | Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
-| Stripe Checkout / portal / webhooks / overage meter | ⚠️ Implemented against the official SDK types, **not run against Stripe** (no keys). Demo mode uses a labeled simulator |
+| Stripe checkout, plan switching, portal, webhooks, usage meter | ✅ Tested end to end in a Stripe sandbox; production payments are off (`BILLING_ENABLED=false`) |
 | Email (Resend) for invites, magic links, confirmation and password reset | ✅ Live delivery verified (Resend test sender; a verified domain is needed to email anyone else) |
-| Supabase migrations (six, in `supabase/migrations/`) | The sixth (`item_usage`) must be applied when this pricing is deployed |
+| Supabase migrations (seven, in `supabase/migrations/`) | The first six are applied to the live project; `20261105000000_billing_locks.sql` must be applied before deploying plan switching |
 
 ---
 
@@ -149,7 +149,7 @@ src/
     types.ts, schemas.ts     ← domain types + Zod schemas (AI output, pricing, requests)
     status.ts                ← item status machine
     auth/                    ← sessions (context.ts, session.ts), scrypt/token crypto, role permissions
-    billing/                 ← plan entitlements, usage/allowance checks, Stripe checkout/portal/webhooks
+    billing/                 ← plan entitlements, usage/allowance checks, Stripe checkout, in-app plan switching, portal, webhooks
     estimates.ts             ← pure estimate math (sell-through, day discounts, commission, fees)
     import-grouping.ts, csv-import.ts ← bulk photo grouping and spreadsheet import
     db/
@@ -186,7 +186,7 @@ tests/unit, tests/e2e        ← Vitest + Playwright
 
 ### Data model
 
-Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, `20261025000000_admin_accounts.sql`, then `20261101000000_item_usage.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, `20261025000000_admin_accounts.sql`, `20261101000000_item_usage.sql`, then `20261105000000_billing_locks.sql`):
 
 | Table | Purpose |
 | --- | --- |
@@ -244,7 +244,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run all six migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit`, `email_outbox` and `item_usage`), the `create_item()`, `reserve_item_numbers()`, `claim_next_job()` and `reserve_item_usage()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
+2. Run all seven migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit`, `email_outbox` and `item_usage`), the `create_item()`, `reserve_item_numbers()`, `claim_next_job()` and `reserve_item_usage()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
 4. Optional: seed the demo company with `npm run db:seed` (its one-click sign-in only works in local demo mode, so on Supabase create your own company at `/signup`).
 5. Open **Settings** and use **Test connection** to confirm.
@@ -307,7 +307,17 @@ With billing on (`src/lib/billing/stripe.ts`):
 - **Usage reporting.** Each newly counted pay-per-item item is sent to the meter once, using the usage record's id as the event identifier, so a retry is never billed twice. Anything that fails is retried by the queue tick.
 - **Canceling.** A canceled subscription returns the business to the free start (used free items stay used).
 - **Failed payments.** A failed payment never locks existing work; it only pauses analysis of new items, with a message to update the card.
-- **Customer portal.** "Manage payment and invoices" opens Stripe's customer portal.
+- **Customer portal.** "Manage payment and invoices" opens Stripe's customer portal to update the card, see invoices and cancel. Portal plan switching is off: Stripe doesn't allow switching to a metered price there.
+- **Changing plans in the app.** Plan & usage → Change plan; owners only; the exact charge and date are shown before confirming (`src/lib/billing/switch.ts`).
+  - **Pay per item → Unlimited** takes effect immediately. $99 is charged now, and a declined card changes nothing. The pay-per-item plan stops renewing and bills the items analyzed before the switch on its normal final invoice, so usage is never lost or double-billed.
+  - **Unlimited → Pay per item** takes effect when the paid month ends, using a Stripe subscription schedule. There's no charge now, and it can be undone ("Keep Unlimited") until then.
+  - **Which plan pays for an item:** each item is charged under the plan in effect when its analysis succeeds.
+  - **No double charges, even across server instances:**
+    - **One change at a time.** Billing changes (switches, "Keep Unlimited", checkout) hold a short lease in the database (`billing_locks`, `acquire_billing_lock()`), so simultaneous requests on different servers get "a plan change is already in progress" instead of acting twice.
+    - **Retries never buy twice.** The $99 purchase uses a Stripe idempotency key that stays the same for the same subscription and card, so a retry can't create a second purchase.
+    - **Crashes and restarts recover.** An Unlimited subscription created by an attempt that crashed or restarted is found and reused; a dead server's lease expires after 2 minutes.
+    - **Checkout.** It expires any older unpaid checkout first, so two tabs can't both be paid.
+  - **Cancelling in the portal** (to stop a plan at the end of its period) also cancels a scheduled switch to pay per item, since Stripe releases the schedule. Plan & usage then shows "canceled, ends on <date>", and a switch to pay per item is refused until the cancellation is undone. Paid access continues until that date; pay-per-item usage up to then is billed on the final invoice.
 - **Test keys on the live site.** On a Vercel production deployment, Stripe test keys are refused unless `ALLOW_STRIPE_TEST_MODE=true`.
 - **Library version.** The Stripe library (v23) uses API version `2026-09-30.endive`, matching the webhook destination.
 
@@ -380,7 +390,7 @@ npm run test:e2e  # 28 Playwright tests (desktop + phone)
 
 ## Deploying to Vercel
 
-1. Create the Supabase project and run all six migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
+1. Create the Supabase project and run all seven migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
 2. Import the GitHub repository in Vercel. The framework is detected as Next.js.
 3. Set the environment variables (Production): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, the AI key(s) and `AI_PROVIDER`, the eBay keys, `RESEND_API_KEY` and `EMAIL_FROM` (an address on your verified domain), `APP_URL` (the public URL, used for tag QR codes), `CRON_SECRET` (any long random string), and `PLATFORM_ADMIN_EMAILS` if you want admins pre-approved. Leave `EMAIL_TRANSPORT`, `DEMO_SEED`, `ENABLE_DEMO_COMPANY` and `SIGNUP_LIMIT_PER_HOUR` unset.
 4. Deploy. Analysis runs after the response via `after()` (Vercel `waitUntil`), with `maxDuration = 300` on the analyze and queue routes. The `vercel.json` cron calls `/api/queue/tick` every minute to pick up queued or interrupted analyses; per-minute crons need a paid Vercel plan.

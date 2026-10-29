@@ -7,6 +7,7 @@ import { billingEnabled, env, isStripeConfigured } from "../env";
 import { ServiceError } from "../errors";
 import type { ItemUsage, PlanId, SubscriptionStatus, Workspace } from "../types";
 import { paidCoverage } from "./entitlements";
+import { withBillingLock } from "./lock";
 
 /**
  * Stripe billing for the two pricing choices: unlimited ($99/month) and pay
@@ -22,7 +23,7 @@ export function stripe(): Stripe {
   return client;
 }
 
-const priceEnv = (name: string | undefined) => (name ? process.env[name]?.trim() || "" : "");
+export const priceEnv = (name: string | undefined) => (name ? process.env[name]?.trim() || "" : "");
 /** Stripe Billing Meter event name for pay-per-item usage. */
 export const METER_EVENT = process.env.STRIPE_METER_EVENT?.trim() || "analyzed_items";
 
@@ -58,14 +59,25 @@ export async function startCheckout(ctx: RequestContext, company: Workspace, cho
   const price = priceEnv(option.stripePriceEnv);
   if (!price) throw new ServiceError(`${option.name} isn't set up on this server yet.`, 503);
   if (paidCoverage(company) === choice) throw new ServiceError(`You're already on ${option.name}.`, 409);
-  if (hasSubscription(company)) throw new ServiceError("You already have a plan. Switch plans or update your card with Manage payment.", 409);
+  if (hasSubscription(company)) throw new ServiceError("You already have a plan. Change it under Change plan on this page.", 409);
+  return withBillingLock(company.id, () => createCheckoutSession(ctx, company, choice, price, origin));
+}
 
+async function createCheckoutSession(ctx: RequestContext, stale: Workspace, choice: PricingChoiceId, price: string, origin: string): Promise<{ url: string }> {
+  // Re-check under the lock: another server may have just finished a purchase.
+  const company = (await (await getRepo()).getWorkspace(stale.id)) ?? stale;
+  if (hasSubscription(company)) throw new ServiceError("You already have a plan. Change it under Change plan on this page.", 409);
   const s = stripe();
   let customer = company.stripe_customer_id;
   if (!customer) {
     const c = await s.customers.create({ name: company.name, email: ctx.email, metadata: { org_id: company.id } }, { idempotencyKey: `customer-${company.id}` });
     customer = c.id;
     await (await getRepo()).updateWorkspace(company.id, { stripe_customer_id: customer });
+  }
+  // Only one payable checkout at a time: an older unpaid one (another tab or device) is expired,
+  // so two can't both be paid into two subscriptions.
+  for (const open of (await s.checkout.sessions.list({ customer, status: "open", limit: 20 })).data) {
+    await s.checkout.sessions.expire(open.id).catch(() => undefined);
   }
   const session = await s.checkout.sessions.create({
     mode: "subscription",
@@ -82,7 +94,7 @@ export async function startCheckout(ctx: RequestContext, company: Workspace, cho
   return { url: session.url };
 }
 
-/** Stripe's customer portal: update the card, see invoices, switch or cancel the plan. */
+/** Stripe's customer portal: update the card, see invoices, cancel. (Plan switching is in the app: see switch.ts.) */
 export async function portalUrl(company: Workspace, origin: string) {
   if (!billingEnabled()) throw new ServiceError("Billing isn't part of this release.", 404);
   assertModeAllowed();
@@ -113,8 +125,15 @@ export async function syncSubscriptionById(subscriptionId: string, fallbackOrgId
   const cust = customerId(sub.customer);
   const company = orgId ? await repo.getWorkspace(orgId) : (await repo.listWorkspaces()).find((w) => w.stripe_customer_id === cust) ?? null;
   if (!company || company.is_demo) return null;
-  // Only the company's current subscription (or its first) may change its plan.
-  if (company.stripe_subscription_id && company.stripe_subscription_id !== sub.id && company.subscription_status === "active") return company;
+  // Only the company's current subscription (or its first) may change its plan, except the
+  // subscription an in-app switch just created to replace it.
+  const replacesCurrent = sub.metadata?.switched_from && sub.metadata.switched_from === company.stripe_subscription_id;
+  if (company.stripe_subscription_id && company.stripe_subscription_id !== sub.id && company.subscription_status === "active" && !replacesCurrent) {
+    if (mapStatus(sub.status) === "active" && !sub.cancel_at_period_end && !sub.metadata?.switched_to) {
+      console.error(`second active subscription ${sub.id} for company ${company.id} (current ${company.stripe_subscription_id}); not adopted — review in Stripe`);
+    }
+    return company;
+  }
 
   const status = mapStatus(sub.status);
   if (status === "ended") {
@@ -224,10 +243,10 @@ export async function reportItemUsage(ws: Workspace, row: ItemUsage) {
 }
 
 /** Retry pay-per-item usage that hasn't reached Stripe yet (queue tick). */
-export async function reportPendingUsage(limit = 500) {
+export async function reportPendingUsage(limit = 500, orgId?: string) {
   if (!billingEnabled() || !isStripeConfigured()) return 0;
   const repo = await getRepo();
-  const rows = await repo.selectRows("item_usage", { match: { charge: "per_item", status: "counted", stripe_reported_at: null }, limit });
+  const rows = await repo.selectRows("item_usage", { match: { charge: "per_item", status: "counted", stripe_reported_at: null, ...(orgId ? { org_id: orgId } : {}) }, limit });
   const companies = new Map<string, Workspace | null>();
   let reported = 0;
   for (const row of rows) {
@@ -311,6 +330,15 @@ export async function checkStripeSetup(webhookUrl: string): Promise<{ mode: "liv
     }
   }
 
+  // In-app switching (Plan & usage → Change plan) needs both prices valid, in one currency, billed monthly.
+  if (unlimitedId && perItemId) {
+    const [u, p] = await Promise.all([safe("In-app plan switching", () => s.prices.retrieve(unlimitedId)), safe("In-app plan switching", () => s.prices.retrieve(perItemId))]);
+    if (u && p) {
+      const ready = u.active && p.active && u.currency === p.currency && u.recurring?.interval === "month" && p.recurring?.interval === "month" && u.livemode === p.livemode && Boolean(p.recurring?.meter);
+      add("In-app plan switching", ready, ready ? "ready: to Unlimited starts immediately; to pay per item starts when the paid month ends" : "both prices must be active, monthly, in the same currency and mode, with the per-item price on a meter");
+    }
+  }
+
   const endpoints = await safe("Webhook destination", () => s.webhookEndpoints.list({ limit: 100 }));
   if (endpoints) {
     const w = endpoints.data.find((e) => e.url === webhookUrl);
@@ -327,12 +355,9 @@ export async function checkStripeSetup(webhookUrl: string): Promise<{ mode: "liv
     if (!c) add("Customer portal", false, "No customer portal configuration saved yet (Settings → Billing → Customer portal → Save).");
     else {
       const f = c.features;
-      const products = (f.subscription_update.products ?? []).map((x) => x.product);
-      const priceIds = (f.subscription_update.products ?? []).flatMap((x) => x.prices);
-      const canSwitch = f.subscription_update.enabled && [unlimitedId, perItemId].every((id) => id && priceIds.includes(id));
       add("Portal: update card and invoices", f.payment_method_update.enabled && f.invoice_history.enabled, `payment method update ${f.payment_method_update.enabled ? "on" : "OFF"}, invoice history ${f.invoice_history.enabled ? "on" : "OFF"}`);
       add("Portal: cancel", f.subscription_cancel.enabled, f.subscription_cancel.enabled ? `on (${f.subscription_cancel.mode})` : "OFF");
-      add("Portal: switch between the two plans", canSwitch, f.subscription_update.enabled ? `on, ${products.length} product(s); both plan prices ${canSwitch ? "included" : "NOT both included"}` : "OFF");
+      add("Portal: plan switching", true, f.subscription_update.enabled ? "on (not needed: plans are switched in the app)" : "off (expected: plans are switched in the app)");
     }
   }
   return { mode, checks };

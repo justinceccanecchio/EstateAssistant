@@ -38,7 +38,7 @@ export function ChoosePlanButton({ choice, label }: { choice: "per_item" | "unli
   );
 }
 
-/** Stripe's customer portal (card, invoices, switch or cancel). Shown once a company has a Stripe customer. */
+/** Stripe's customer portal (card, invoices, cancel). Plan changes happen in the app. Shown once a company has a Stripe customer. */
 export function PortalButton() {
   const [busy, setBusy] = useState(false);
   const toast = useToast();

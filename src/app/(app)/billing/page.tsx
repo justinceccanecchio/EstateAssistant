@@ -1,12 +1,14 @@
 import { Check } from "lucide-react";
 import { BILLING_SETUP_COMING, FREE_OFFER, ITEM_COUNT_NOTE, PRICING_CHOICES } from "@/config/plans";
 import { ChoosePlanButton, PortalButton } from "@/components/billing/billing-client";
+import { PlanSwitcher } from "@/components/billing/plan-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { accessState, planName, usageSummary } from "@/lib/billing/entitlements";
 import { availableChoices } from "@/lib/billing/stripe";
+import { planStatus } from "@/lib/billing/switch";
 import { billingEnabled, isStripeConfigured } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +23,10 @@ export default async function PlanAndUsagePage({ searchParams }: { searchParams:
   const access = accessState(company);
   const pct = Math.min(100, Math.round((usage.freeUsed / usage.limit) * 100));
   const paidCounted = usage.perItemCounted + usage.unlimitedCounted + usage.legacyCounted;
+  const canSwitch = billingEnabled() && isStripeConfigured() && company.subscription_status === "active" && (usage.coverage === "per_item" || usage.coverage === "unlimited");
+  const status = canSwitch ? await planStatus(company).catch(() => ({ pending: null, endsAt: null })) : { pending: null, endsAt: null };
+  const pending = status.pending;
+  const fmtDay = (unix: number) => new Date(unix * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -75,6 +81,28 @@ export default async function PlanAndUsagePage({ searchParams }: { searchParams:
         </div>
       </Card>
 
+      {canSwitch ? (
+        <section aria-labelledby="change-heading" className="space-y-3" data-testid="change-plan">
+          <h2 id="change-heading" className="text-lg font-semibold text-stone-900">
+            Change plan
+          </h2>
+          <Card className="p-5">
+            {status.endsAt ? (
+              <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="plan-ending">
+                Your {planName(company)} plan is canceled and ends on <strong>{fmtDay(status.endsAt)}</strong>. It stays active until then; after that, new items need a plan choice again.
+                {usage.coverage === "unlimited" ? " To switch to pay per item instead, first undo the cancellation with Manage payment." : ""}
+              </p>
+            ) : null}
+            {status.endsAt && usage.coverage === "unlimited" ? null : (
+              <PlanSwitcher current={usage.coverage as "per_item" | "unlimited"} pending={pending ? { at: pending.at } : null} />
+            )}
+            <p className="mt-3 text-xs text-stone-500">
+              Moving to Unlimited starts right away; moving to pay per item starts when your paid Unlimited month ends. You&apos;ll see any charge and the date before you confirm. Update your card, see invoices or cancel with Manage payment.
+            </p>
+          </Card>
+        </section>
+      ) : null}
+
       {!usage.exempt && !usage.coverage ? (
         <section id="choose-plan" aria-labelledby="choose-heading" className="space-y-3" data-testid="pricing-choices">
           <div>
@@ -113,7 +141,7 @@ export default async function PlanAndUsagePage({ searchParams }: { searchParams:
             ))}
           </div>
           {canBuy.size ? (
-            <p className="text-xs text-stone-500">Payment is handled securely by Stripe. You can switch plans, update your card or cancel any time.</p>
+            <p className="text-xs text-stone-500">Payment is handled securely by Stripe. Change plans on this page any time; update your card or cancel with Manage payment.</p>
           ) : (
             <p id="billing-coming" className="rounded-lg bg-stone-100 px-3 py-2 text-sm text-stone-700" data-testid="billing-coming">
               {BILLING_SETUP_COMING}
