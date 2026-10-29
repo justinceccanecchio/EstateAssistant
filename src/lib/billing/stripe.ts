@@ -147,14 +147,23 @@ function invoiceSubscription(inv: Stripe.Invoice): string | null {
  * no sandbox or stray subscription can change a company here.
  */
 export async function handleWebhook(rawBody: string, signature: string | null) {
-  if (!billingEnabled()) return { received: true, ignored: "billing is off on this server" };
-  if (!env.stripeWebhookSecret) throw new ServiceError("Webhook secret not configured.", 503);
+  // Without a signing secret (and billing off) there is nothing to check or do.
+  if (!env.stripeWebhookSecret) {
+    if (!billingEnabled()) return { received: true, ignored: "billing is off on this server" };
+    throw new ServiceError("Webhook secret not configured.", 503);
+  }
+  // The signature is always verified when a secret is set, even with billing off, so a test
+  // delivery proves this server's secret matches the Stripe destination.
   if (!signature) throw new ServiceError("Missing signature.", 400);
   let event: Stripe.Event;
   try {
-    event = await stripe().webhooks.constructEventAsync(rawBody, signature, env.stripeWebhookSecret);
+    // Verifying a signature needs only the signing secret, not a working API key.
+    event = await (client ?? new Stripe(env.stripeSecretKey || "sk_unused")).webhooks.constructEventAsync(rawBody, signature, env.stripeWebhookSecret);
   } catch {
     throw new ServiceError("Invalid signature.", 400);
+  }
+  if (!billingEnabled()) {
+    return { received: true, type: event.type, livemode: event.livemode, signatureVerified: true, ignored: "billing is off on this server" };
   }
   if (event.livemode === isStripeTestMode()) return { received: true, type: event.type, ignored: "event mode doesn't match this server's keys" };
   switch (event.type) {
@@ -227,4 +236,104 @@ export async function reportPendingUsage(limit = 500) {
     if (ws && (await reportItemUsage(ws, row))) reported += 1;
   }
   return reported;
+}
+
+const REQUIRED_EVENTS = [
+  "checkout.session.completed",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.payment_failed",
+  "invoice.paid",
+];
+
+export interface SetupCheck {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+/**
+ * Read-only check of this server's Stripe setup, for platform admins. Uses
+ * the server's own key; never returns secrets, and creates nothing.
+ */
+export async function checkStripeSetup(webhookUrl: string): Promise<{ mode: "live" | "test" | "none"; checks: SetupCheck[] }> {
+  const checks: SetupCheck[] = [];
+  const add = (label: string, ok: boolean, detail: string) => checks.push({ label, ok, detail });
+  if (!isStripeConfigured()) {
+    add("Stripe secret key", false, "STRIPE_SECRET_KEY isn't set.");
+    return { mode: "none", checks };
+  }
+  const mode = isStripeTestMode() ? "test" : "live";
+  add("Stripe key mode", true, mode === "live" ? "Live key" : "Test (sandbox) key");
+  add("Billing switch", true, billingEnabled() ? "BILLING_ENABLED=true (payments ON)" : "BILLING_ENABLED is not true (payments off)");
+  add("Webhook signing secret", Boolean(env.stripeWebhookSecret), env.stripeWebhookSecret ? "Set (value not shown)" : "STRIPE_WEBHOOK_SECRET isn't set.");
+  const s = stripe();
+  const safe = async <T>(label: string, fn: () => Promise<T>) => {
+    try {
+      return await fn();
+    } catch (err) {
+      add(label, false, `Couldn't read from Stripe: ${err instanceof Error ? err.message.slice(0, 160) : "error"}`);
+      return null;
+    }
+  };
+
+  const account = await safe("Stripe account", () => s.accounts.retrieveCurrent());
+  if (account) add("Stripe account", Boolean(account.charges_enabled), account.charges_enabled ? `Can accept payments (${account.country ?? "?"})` : "This account can't accept payments yet (finish activation in Stripe).");
+
+  const unlimitedId = priceEnv("STRIPE_PRICE_UNLIMITED");
+  if (!unlimitedId) add("Unlimited price", false, "STRIPE_PRICE_UNLIMITED isn't set.");
+  else {
+    const p = await safe("Unlimited price", () => s.prices.retrieve(unlimitedId));
+    if (p) {
+      const good = p.active && p.livemode === (mode === "live") && p.currency === "usd" && p.unit_amount === 9900 && p.recurring?.interval === "month" && p.recurring.interval_count === 1 && p.recurring.usage_type === "licensed";
+      add("Unlimited price", good, `${p.active ? "active" : "INACTIVE"}, ${p.livemode ? "live" : "test"}, ${(p.unit_amount ?? 0) / 100} ${p.currency.toUpperCase()} every ${p.recurring?.interval_count ?? "?"} ${p.recurring?.interval ?? "?"}, ${p.recurring?.usage_type ?? "?"} (want 99 USD every 1 month, licensed)`);
+    }
+  }
+
+  const perItemId = priceEnv("STRIPE_PRICE_PER_ITEM");
+  let meterId: string | null = null;
+  if (!perItemId) add("Pay-per-item price", false, "STRIPE_PRICE_PER_ITEM isn't set.");
+  else {
+    const p = await safe("Pay-per-item price", () => s.prices.retrieve(perItemId));
+    if (p) {
+      meterId = p.recurring?.meter ?? null;
+      const amount = p.unit_amount_decimal ?? String(p.unit_amount ?? "");
+      const good = p.active && p.livemode === (mode === "live") && p.currency === "usd" && Number(amount) === 10 && p.billing_scheme === "per_unit" && p.recurring?.interval === "month" && p.recurring.interval_count === 1 && p.recurring.usage_type === "metered" && Boolean(meterId);
+      add("Pay-per-item price", good, `${p.active ? "active" : "INACTIVE"}, ${p.livemode ? "live" : "test"}, ${Number(amount) / 100} ${p.currency.toUpperCase()} per unit, ${p.billing_scheme}, every ${p.recurring?.interval_count ?? "?"} ${p.recurring?.interval ?? "?"}, ${p.recurring?.usage_type ?? "?"}${meterId ? ", linked to a meter" : ", NO meter"} (want 0.10 USD per unit, metered monthly)`);
+    }
+  }
+  if (meterId) {
+    const m = await safe("Usage meter", () => s.billing.meters.retrieve(meterId!));
+    if (m) {
+      const good = m.status === "active" && m.event_name === METER_EVENT && m.default_aggregation.formula === "sum" && m.value_settings?.event_payload_key === "value" && m.customer_mapping?.event_payload_key === "stripe_customer_id";
+      add("Usage meter", good, `${m.status}, event "${m.event_name}" (app sends "${METER_EVENT}"), ${m.default_aggregation.formula}, value key "${m.value_settings?.event_payload_key}", customer key "${m.customer_mapping?.event_payload_key}"`);
+    }
+  }
+
+  const endpoints = await safe("Webhook destination", () => s.webhookEndpoints.list({ limit: 100 }));
+  if (endpoints) {
+    const w = endpoints.data.find((e) => e.url === webhookUrl);
+    if (!w) add("Webhook destination", false, `No webhook destination for ${webhookUrl} in this ${mode} account.`);
+    else {
+      const missing = REQUIRED_EVENTS.filter((e) => !w.enabled_events.includes(e) && !w.enabled_events.includes("*"));
+      add("Webhook destination", w.status === "enabled" && !missing.length, `${w.status}, API version ${w.api_version ?? "account default"}${missing.length ? `, missing events: ${missing.join(", ")}` : ", all 6 events subscribed"}`);
+    }
+  }
+
+  const portal = await safe("Customer portal", () => s.billingPortal.configurations.list({ is_default: true, limit: 1 }));
+  if (portal) {
+    const c = portal.data[0];
+    if (!c) add("Customer portal", false, "No customer portal configuration saved yet (Settings → Billing → Customer portal → Save).");
+    else {
+      const f = c.features;
+      const products = (f.subscription_update.products ?? []).map((x) => x.product);
+      const priceIds = (f.subscription_update.products ?? []).flatMap((x) => x.prices);
+      const canSwitch = f.subscription_update.enabled && [unlimitedId, perItemId].every((id) => id && priceIds.includes(id));
+      add("Portal: update card and invoices", f.payment_method_update.enabled && f.invoice_history.enabled, `payment method update ${f.payment_method_update.enabled ? "on" : "OFF"}, invoice history ${f.invoice_history.enabled ? "on" : "OFF"}`);
+      add("Portal: cancel", f.subscription_cancel.enabled, f.subscription_cancel.enabled ? `on (${f.subscription_cancel.mode})` : "OFF");
+      add("Portal: switch between the two plans", canSwitch, f.subscription_update.enabled ? `on, ${products.length} product(s); both plan prices ${canSwitch ? "included" : "NOT both included"}` : "OFF");
+    }
+  }
+  return { mode, checks };
 }

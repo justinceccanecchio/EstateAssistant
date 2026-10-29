@@ -50,3 +50,33 @@ describe("storage on Vercel", () => {
     await expect(getRepo()).rejects.toThrow(/Supabase is not configured/);
   });
 });
+
+describe("Stripe webhook with billing off", () => {
+  const load = async () => (await import("@/lib/billing/stripe")).handleWebhook;
+  const event = JSON.stringify({ id: "evt_1", object: "event", type: "customer.subscription.updated", livemode: true, data: { object: { id: "sub_1" } } });
+
+  it("still verifies the signature when a signing secret is set, and does nothing else", async () => {
+    process.env.BILLING_ENABLED = "false";
+    process.env.STRIPE_WEBHOOK_SECRET = "whsec_unit_test_secret";
+    process.env.STRIPE_SECRET_KEY = "sk_live_unit";
+    const handleWebhook = await load();
+    const Stripe = (await import("stripe")).default;
+    const sign = (secret: string) => new Stripe("sk_unused").webhooks.generateTestHeaderString({ payload: event, secret });
+    await expect(handleWebhook(event, null)).rejects.toMatchObject({ status: 400, message: "Missing signature." });
+    await expect(handleWebhook(event, sign("whsec_some_other_secret"))).rejects.toMatchObject({ status: 400, message: "Invalid signature." });
+    await expect(handleWebhook(event, sign("whsec_unit_test_secret"))).resolves.toMatchObject({
+      received: true,
+      type: "customer.subscription.updated",
+      livemode: true,
+      signatureVerified: true,
+      ignored: "billing is off on this server",
+    });
+  });
+
+  it("without a signing secret, acknowledges and ignores", async () => {
+    process.env.BILLING_ENABLED = "false";
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    const handleWebhook = await load();
+    await expect(handleWebhook(event, null)).resolves.toMatchObject({ received: true, ignored: "billing is off on this server" });
+  });
+});

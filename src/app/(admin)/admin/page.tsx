@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StripeSetupCheck } from "@/components/admin/stripe-check";
 import { fmtDateTime, NOT_TRACKED, PageTitle, StatCard, Tabs, usd } from "@/components/admin/ui";
 import { loadRealScope } from "@/lib/admin/data";
 import { ACTIVE_DEFINITION, overview } from "@/lib/admin/model";
@@ -44,6 +45,14 @@ export default async function AdminOverview() {
           </Link>{" "}
           — those are the customers&apos; own sales, not EstateAssistant revenue.
         </p>
+      </section>
+
+      <section aria-labelledby="stripe-heading" className="space-y-2 rounded-xl border border-stone-200 bg-white p-4 text-sm">
+        <h2 id="stripe-heading" className="font-semibold text-stone-900">
+          Payments setup
+        </h2>
+        <p className="text-stone-600">Reads this site&apos;s Stripe prices, usage meter, webhook destination and customer portal through its own key. Nothing is created or charged, and no secrets are shown.</p>
+        <StripeSetupCheck />
       </section>
 
       <section aria-labelledby="activity-heading" className="space-y-2">
