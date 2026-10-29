@@ -7,9 +7,9 @@ import { canDeliverEmail } from "@/lib/email";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { can, ROLE_LABELS } from "@/lib/auth/permissions";
-import { FREE_LIMIT_MESSAGE } from "@/config/plans";
-import { accessState, freeItemUsage, isFreeStart } from "@/lib/billing/entitlements";
-import { activeAiProvider, billingEnabled, isSupabaseConfigured } from "@/lib/env";
+import { freeItemsUsedMessage } from "@/config/plans";
+import { accessState, usageSummary } from "@/lib/billing/entitlements";
+import { activeAiProvider, isSupabaseConfigured } from "@/lib/env";
 import { companiesFor } from "@/lib/services/accounts";
 
 // Operator pages always reflect live data and current configuration.
@@ -19,15 +19,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const ctx = await requirePageContext();
   const [company, companies] = await Promise.all([getCompany(ctx.workspaceId), companiesFor(ctx.userId!)]);
   const access = accessState(company);
-  // Free-item notices only exist when billing is on (it is suspended for this release).
-  const free = billingEnabled() && isFreeStart(company) && !company.is_demo ? await freeItemUsage(company.id) : null;
+  // Free items: shown to every real business until it has a paid choice.
+  const usage = company.is_demo ? null : await usageSummary(company);
+  const free = usage && !usage.coverage ? usage : null;
   const isOwner = can(ctx.role, "billing");
   // An approved administrator who hasn't confirmed their email yet: access stays off until they do.
   const adminPending = !ctx.isPlatformAdmin && !ctx.emailVerified && ctx.email ? await isApprovedAdminEmail(ctx.email) : false;
 
   const nav: NavLink[] = [{ href: "/dashboard", label: "Projects" }];
   if (can(ctx.role, "members")) nav.push({ href: "/team", label: "Team" });
-  if (can(ctx.role, "billing") && billingEnabled()) nav.push({ href: "/billing", label: "Billing" });
+  if (can(ctx.role, "billing")) nav.push({ href: "/billing", label: "Plan & usage" });
   if (can(ctx.role, "company_settings")) nav.push({ href: "/settings", label: "Settings" });
   if (ctx.isPlatformAdmin) nav.push({ href: "/admin", label: "Admin" });
 
@@ -39,19 +40,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   ].filter(Boolean);
   let notice: React.ReactNode = null;
   let tone: "amber" | "red" = "amber";
-  if (!access.writable) {
+  if (access.message) {
+    // A failed payment: existing work stays available; new analyses wait for an updated card.
     tone = "red";
     notice = (
-      <>
+      <span data-testid="payment-failed-notice">
         {access.message}{" "}
         {can(ctx.role, "billing") ? (
           <Link href="/billing" className="font-medium underline underline-offset-2">
-            Go to Billing
+            Plan &amp; usage
           </Link>
         ) : (
-          "Ask your company's owner to update billing."
+          "Ask your company's owner to update the card."
         )}
-      </>
+      </span>
     );
   } else if (adminPending) {
     notice = (
@@ -60,14 +62,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         {canDeliverEmail() ? <SendVerificationButton /> : "Email isn't set up on this server yet, so it can't be confirmed."}
       </span>
     );
-  } else if (free && free.used >= free.limit) {
+  } else if (free?.needsChoice) {
     tone = "red";
     notice = (
       <span data-testid="free-limit-notice">
-        {isOwner ? FREE_LIMIT_MESSAGE : "You’ve used your 25 free items. Ask your company owner to choose a plan to continue."}{" "}
+        {freeItemsUsedMessage(isOwner)}{" "}
         {isOwner ? (
           <Link href="/billing#choose-plan" className="ml-1 inline-flex items-center rounded-md bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800">
-            Choose a plan
+            See options
           </Link>
         ) : null}
       </span>
@@ -75,24 +77,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   } else if (free) {
     notice = (
       <span data-testid="free-usage">
-        {free.used} of {free.limit} free items used.{" "}
+        {free.freeUsed} of {free.limit} free items used.{" "}
         {isOwner ? (
           <Link href="/billing" className="font-medium underline underline-offset-2">
-            Plans
+            Plan &amp; usage
           </Link>
         ) : null}
+        {demoBits.length ? <span className="text-amber-900/80"> · {demoBits.join(" · ")}.</span> : null}
       </span>
-    );
-  } else if (access.message) {
-    notice = (
-      <>
-        {access.message}{" "}
-        {can(ctx.role, "billing") ? (
-          <Link href="/billing" className="font-medium underline underline-offset-2">
-            Choose a plan
-          </Link>
-        ) : null}
-      </>
     );
   } else if (demoBits.length) {
     notice = `${demoBits.join(" · ")}.`;

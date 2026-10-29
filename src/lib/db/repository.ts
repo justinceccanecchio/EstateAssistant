@@ -22,6 +22,7 @@ import type {
   Sale,
   Session,
   UsageEvent,
+  ItemUsage,
   User,
   Workspace,
   WorkspaceSettings,
@@ -49,8 +50,10 @@ export interface Tables {
   platform_admins: PlatformAdmin;
   admin_audit: AdminAuditEntry;
   email_outbox: EmailOutboxEntry;
+  item_usage: ItemUsage;
 }
 export type TableName = keyof Tables;
+export type ItemUsageOutcome = "existing" | "free" | "paid" | "blocked";
 export type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string };
 
 export interface RowQuery<T> {
@@ -134,6 +137,20 @@ export interface Repository {
    * companies already at their concurrency limit.
    */
   claimNextJob(now: string, leaseUntil: string, limits: Record<string, number>, defaultLimit: number): Promise<AnalysisJob | null>;
+
+  /**
+   * Atomically reserve allowance for items about to be analyzed, one company
+   * at a time (safe across requests and servers). Per item, in order:
+   * "existing" (already reserved or counted: no new allowance), "free" (one
+   * of the free items), "paid" (charged as paidCharge), or "blocked" (no free
+   * items left and no paid choice). Reservations older than staleBefore with
+   * no queued or running job are released first.
+   */
+  reserveItemUsage(
+    orgId: string,
+    items: { itemId: string; saleId: string | null }[],
+    opts: { freeLimit: number; paidCharge: "per_item" | "unlimited" | "legacy" | null; staleBefore: string },
+  ): Promise<Record<string, ItemUsageOutcome>>;
 
   listSales(workspaceId: string): Promise<Sale[]>;
   getSale(workspaceId: string, saleId: string): Promise<Sale | null>;

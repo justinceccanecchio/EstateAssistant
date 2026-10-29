@@ -2,6 +2,7 @@ import "server-only";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { backfillItemUsage } from "./item-usage-backfill";
 import type { ActivityEntry, AnalysisJob, AnalysisRun, Comparable, ExportRecord, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
 import {
   defaultItemFields,
@@ -15,12 +16,13 @@ import {
   type RowQuery,
   type TableName,
   type Tables,
+  type ItemUsageOutcome,
 } from "./repository";
 
 type TableData = { [K in TableName]: Tables[K][] };
 
 interface LocalData extends TableData {
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   workspaces: Workspace[];
   sales: Sale[];
   items: Item[];
@@ -49,11 +51,12 @@ const TABLES: TableName[] = [
   "platform_admins",
   "admin_audit",
   "email_outbox",
+  "item_usage",
 ];
 
 function emptyData(): LocalData {
   return {
-    version: 5,
+    version: 6,
     users: [],
     memberships: [],
     sessions: [],
@@ -69,6 +72,7 @@ function emptyData(): LocalData {
     platform_admins: [],
     admin_audit: [],
     email_outbox: [],
+    item_usage: [],
     workspaces: [],
     sales: [],
     items: [],
@@ -238,6 +242,35 @@ export class LocalRepository implements Repository {
         return job;
       }
       return null;
+    });
+  }
+
+  reserveItemUsage(orgId: string, items: { itemId: string; saleId: string | null }[], opts: Parameters<Repository["reserveItemUsage"]>[2]) {
+    // mutate() runs one change at a time, so check-and-reserve is atomic here.
+    return this.mutate((d) => {
+      const active = new Set(d.analysis_jobs.filter((j) => j.status === "queued" || j.status === "running").map((j) => j.item_id));
+      d.item_usage = d.item_usage.filter((u) => !(u.org_id === orgId && u.status === "reserved" && u.reserved_at < opts.staleBefore && !active.has(u.item_id)));
+      const mine = d.item_usage.filter((u) => u.org_id === orgId);
+      const known = new Set(mine.map((u) => u.item_id));
+      let freeUsed = mine.filter((u) => u.charge === "free").length;
+      const out: Record<string, ItemUsageOutcome> = {};
+      const t = now();
+      for (const { itemId, saleId } of items) {
+        if (known.has(itemId)) {
+          out[itemId] ??= "existing";
+          continue;
+        }
+        const charge = freeUsed < opts.freeLimit ? "free" : opts.paidCharge;
+        if (!charge) {
+          out[itemId] = "blocked";
+          continue;
+        }
+        if (charge === "free") freeUsed += 1;
+        d.item_usage.push({ id: randomUUID(), org_id: orgId, item_id: itemId, sale_id: saleId, status: "reserved", charge, reserved_at: t, counted_at: null, stripe_reported_at: null, created_at: t });
+        known.add(itemId);
+        out[itemId] = charge === "free" ? "free" : "paid";
+      }
+      return out;
     });
   }
 
@@ -578,13 +611,14 @@ function byPosition(a: ItemPhoto, b: ItemPhoto) {
 
 /** Bring older data files up to the current shape without losing anything. */
 function upgrade(d: LocalData): LocalData {
-  if (d.version === 5) return d;
+  if (d.version === 6) return d;
+  if (d.version === 5) return upgradeToV6(d);
   if (d.version === 4) {
     // v5: platform-admin grants, admin audit log, verified emails. Nothing existing changes.
     for (const t of TABLES) (d as unknown as Record<string, unknown[]>)[t] ??= [];
     for (const u of d.users) u.email_verified_at ??= null;
     d.version = 5;
-    return d;
+    return upgradeToV6(d);
   }
   if (d.version !== 2 && d.version !== 3) upgradeToV2(d);
   // v4: companies, accounts, selling, queue and estimate fields. Existing data is kept.
@@ -607,6 +641,16 @@ function upgrade(d: LocalData): LocalData {
   }
   for (const u of d.users ?? []) u.email_verified_at ??= null;
   d.version = 5;
+  return upgradeToV6(d);
+}
+
+/** v6: the per-item allowance. Existing analyzed items are carried over as counted (never reset, never charged). */
+function upgradeToV6(d: LocalData): LocalData {
+  d.item_usage ??= [];
+  for (const u of d.item_usage) u.stripe_reported_at ??= null;
+  const t = now();
+  for (const row of backfillItemUsage(d)) d.item_usage.push({ id: randomUUID(), created_at: t, ...row });
+  d.version = 6;
   return d;
 }
 

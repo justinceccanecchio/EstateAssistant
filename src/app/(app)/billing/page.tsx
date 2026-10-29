@@ -1,154 +1,126 @@
 import { Check } from "lucide-react";
-import Link from "next/link";
-import { FREE_LIMIT_MESSAGE, FREE_OFFER, ITEM_COUNT_NOTE, OVERAGE, PLANS, SEPARATE_PRICING_ABOVE } from "@/config/plans";
-import { BillingSimulator, ChoosePlanButton, OverageToggle, PortalButton } from "@/components/billing/billing-client";
+import { BILLING_SETUP_COMING, FREE_OFFER, ITEM_COUNT_NOTE, PRICING_CHOICES } from "@/config/plans";
+import { ChoosePlanButton, PortalButton } from "@/components/billing/billing-client";
 import { Badge } from "@/components/ui/badge";
-import { ButtonLink } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
-import { accessState, overagePolicy, planFor, seatUsage, usageFor } from "@/lib/billing/entitlements";
-import { notFound } from "next/navigation";
-import { billingEnabled, isDemoMode, isStripeConfigured } from "@/lib/env";
+import { accessState, planName, usageSummary } from "@/lib/billing/entitlements";
+import { availableChoices } from "@/lib/billing/stripe";
+import { billingEnabled, isStripeConfigured } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Billing" };
+export const metadata = { title: "Plan & usage" };
 
-const STATUS: Record<string, { label: string; tone: "green" | "amber" | "red" | "blue" }> = {
-  active: { label: "Active", tone: "green" },
-  trialing: { label: "Free start", tone: "blue" },
-  past_due: { label: "Payment failed", tone: "red" },
-  canceled: { label: "Canceled", tone: "red" },
-};
-
-export default async function BillingPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function PlanAndUsagePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const ctx = await requirePageContext("billing");
-  // Billing is suspended for this release: the page is not offered at all.
-  if (!billingEnabled()) notFound();
   const sp = await searchParams;
+  const canBuy = new Set(availableChoices());
   const company = await getCompany(ctx.workspaceId);
-  const [usage, seats] = await Promise.all([usageFor(company), seatUsage(company)]);
-  const plan = planFor(company);
+  const usage = await usageSummary(company);
   const access = accessState(company);
-  const policy = overagePolicy(company);
-  const status = STATUS[company.subscription_status] ?? STATUS.active;
-  const pct = Math.min(100, Math.round((usage.analyzed / Math.max(1, usage.allowance)) * 100));
-  const stripeOn = isStripeConfigured();
+  const pct = Math.min(100, Math.round((usage.freeUsed / usage.limit) * 100));
+  const paidCounted = usage.perItemCounted + usage.unlimitedCounted + usage.legacyCounted;
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Billing</h1>
-        <p className="mt-1 text-sm text-stone-600">Your plan, usage, and payment.</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Plan &amp; usage</h1>
+        <p className="mt-1 text-sm text-stone-600">{FREE_OFFER}</p>
       </div>
-      {sp.checkout === "success" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">Thanks! Your subscription is being confirmed—this page updates within a minute.</p> : null}
-      {sp.simulated ? <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-900">Local mode: plan changed without payment (simulated).</p> : null}
-      {!access.writable || access.message ? <p className={`rounded-lg px-3 py-2 text-sm ${access.writable ? "bg-amber-50 text-amber-900" : "bg-red-50 text-red-900"}`}>{access.message}</p> : null}
+      {sp.checkout === "success" ? (
+        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900" data-testid="checkout-success">
+          Thanks! Your payment is being confirmed. This page shows your plan within a minute; refresh if it doesn&apos;t.
+        </p>
+      ) : null}
+      {sp.checkout === "canceled" ? <p className="rounded-lg bg-stone-100 px-3 py-2 text-sm text-stone-700">Checkout was canceled. Nothing was charged.</p> : null}
+      {access.message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="payment-failed">{access.message}</p> : null}
 
       <Card>
-        <CardHeader title={<span className="flex items-center gap-2">{plan.name} <Badge tone={status.tone}>{status.label}</Badge></span>} description={plan.blurb} action={company.stripe_customer_id && stripeOn ? <PortalButton /> : null} />
-        <div className="grid gap-6 p-4 sm:grid-cols-2 sm:p-5">
-          <div>
-            <p className="text-sm font-medium text-stone-700">{usage.free ? "Free items" : "AI-analyzed items this period"}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums" data-testid="usage-count">
-              {usage.free ? (
-                <>
-                  {Math.min(usage.analyzed, usage.allowance)} of {usage.allowance} <span className="text-base font-normal text-stone-500">free items used</span>
-                </>
-              ) : (
-                <>
-                  {usage.analyzed.toLocaleString()} <span className="text-base font-normal text-stone-500">of {usage.allowance.toLocaleString()}</span>
-                </>
-              )}
-            </p>
-            <div className="mt-2 h-2.5 rounded-full bg-stone-100" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Allowance used">
-              <div className={`h-full rounded-full ${usage.level === "exceeded" ? "bg-red-500" : usage.level === "warning" ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${pct}%` }} />
-            </div>
-            <p className="mt-1 text-xs text-stone-500">
-              {usage.period ? `Resets ${new Date(usage.period.end).toLocaleDateString()}.` : "One time — doesn't reset."}
-              {usage.overage ? ` ${usage.overage.toLocaleString()} over the allowance.` : ""}
-            </p>
-            {usage.free && usage.analyzed >= usage.allowance ? (
-              <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900" role="status" data-testid="free-used">
-                {FREE_LIMIT_MESSAGE}
-              </p>
-            ) : null}
-          </div>
-          <div>
-            <p className="text-sm font-medium text-stone-700">Team members</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
-              {seats.members} <span className="text-base font-normal text-stone-500">of {seats.limit}</span>
-            </p>
-            {seats.pending ? <p className="mt-1 text-xs text-stone-500">{seats.pending} pending invite{seats.pending === 1 ? "" : "s"}</p> : null}
-            <ButtonLink href="/team" variant="ghost" size="sm" className="mt-1 -ml-3">
-              Manage team
-            </ButtonLink>
-          </div>
-        </div>
-        <div className="border-t border-stone-100 p-4 text-sm sm:p-5" data-testid="overage-section">
-          {policy === "up_to_cap" ? (
-            <>
-              <OverageToggle allowed={company.overage_allowed} disabled={!access.writable} label={`Allow extra items past ${plan.itemsPerPeriod.toLocaleString()} this month`} />
-              <p className="mt-2 pl-8 text-xs text-stone-500">
-                ${OVERAGE.priceUsd} per {OVERAGE.perItems} extra items, up to {SEPARATE_PRICING_ABOVE.toLocaleString()} items a month in total. Off unless an owner turns it on.
-              </p>
-            </>
-          ) : policy === "existing" ? (
-            <>
-              <OverageToggle allowed={company.overage_allowed} disabled={!access.writable} label="Extra items past your allowance (your existing setting)" />
-              <p className="mt-2 pl-8 text-xs text-stone-500">Kept exactly as you set it earlier. If you turn it off, anything over {SEPARATE_PRICING_ABOVE.toLocaleString()} items a month will be priced separately.</p>
-            </>
-          ) : policy === "contract" ? (
-            <p className="text-stone-600">Usage beyond your allowance follows your custom agreement.</p>
-          ) : policy === "separate" ? (
-            <p className="text-stone-600">
-              Anything over {SEPARATE_PRICING_ABOVE.toLocaleString()} items per month will be priced separately.{" "}
-              <Link href="/contact" className="font-medium text-brand-700 hover:underline">
-                Ask for a custom quote
-              </Link>
-            </p>
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              {planName(company)} {usage.coverage ? <Badge tone="green">Active</Badge> : <Badge tone="blue">Free items</Badge>}
+            </span>
+          }
+          description={usage.coverage === "legacy" ? "An earlier plan, kept as agreed." : null}
+          action={company.stripe_customer_id && isStripeConfigured() && billingEnabled() ? <PortalButton /> : null}
+        />
+        <div className="space-y-4 p-4 sm:p-5">
+          {usage.exempt ? (
+            <p className="text-sm text-stone-600">The sample company isn&apos;t metered.</p>
           ) : (
-            <p className="text-stone-600">{FREE_OFFER} Everything you&apos;ve made stays available to view, edit, print and export.</p>
+            <>
+              <div>
+                <p className="text-2xl font-semibold tabular-nums text-stone-900" data-testid="usage-count">
+                  {usage.freeUsed} of {usage.limit} <span className="text-base font-normal text-stone-500">free items used</span>
+                </p>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-stone-100" role="progressbar" aria-valuemin={0} aria-valuemax={usage.limit} aria-valuenow={usage.freeUsed} aria-label="Free items used">
+                  <div className={`h-full rounded-full ${usage.needsChoice ? "bg-red-600" : pct >= 80 ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${pct}%` }} />
+                </div>
+                <p className="mt-2 text-sm text-stone-600">
+                  {usage.freeRemaining > 0 ? `${usage.freeRemaining} free item${usage.freeRemaining === 1 ? "" : "s"} left.` : "All free items used."}
+                  {usage.freeInProgress ? ` ${usage.freeInProgress} of the used items are being analyzed now; any that fail are given back.` : ""}
+                </p>
+                {paidCounted ? (
+                  <p className="mt-1 text-sm text-stone-600" data-testid="paid-count">
+                    {paidCounted.toLocaleString()} more item{paidCounted === 1 ? "" : "s"} analyzed under your plan
+                    {usage.perItemCounted ? ` (${usage.perItemCounted.toLocaleString()} billed at $0.10 each, on your monthly Stripe invoice)` : ""}.
+                  </p>
+                ) : null}
+              </div>
+              <p className="text-xs text-stone-500">{ITEM_COUNT_NOTE} Pricing by hand, estimates, selling and settlement are never metered.</p>
+            </>
           )}
-          <p className="mt-3 text-xs text-stone-500">{ITEM_COUNT_NOTE} {usage.free ? "" : "On paid plans, re-analyzing an item counts again. "}Pricing by hand, estimates, selling and settlement are never metered.</p>
         </div>
       </Card>
 
-      <section aria-labelledby="plans-title" id="choose-plan" className="scroll-mt-20">
-        <h2 id="plans-title" className="text-lg font-semibold text-stone-900">
-          Plans
-        </h2>
-        <ul className="mt-3 grid gap-4 sm:grid-cols-3">
-          {(["professional", "business", "enterprise"] as const).map((id) => {
-            const p = PLANS[id];
-            const current = company.plan === id && company.subscription_status === "active";
-            return (
-              <li key={id} className="flex flex-col rounded-xl border border-stone-200 bg-white p-4">
-                <p className="font-semibold text-stone-900">{p.name}</p>
-                <p className="mt-1 text-2xl font-semibold tabular-nums">{p.priceMonthly != null ? `$${p.priceMonthly}` : "Custom"}<span className="text-sm font-normal text-stone-500">{p.priceMonthly != null ? " / mo" : ""}</span></p>
-                <ul className="mt-3 flex-1 space-y-1 text-sm text-stone-700">
-                  {p.features.slice(0, 3).map((f) => (
-                    <li key={f} className="flex gap-1.5">
-                      <Check className="mt-0.5 size-4 shrink-0 text-brand-600" aria-hidden /> {f}
+      {!usage.exempt && !usage.coverage ? (
+        <section id="choose-plan" aria-labelledby="choose-heading" className="space-y-3" data-testid="pricing-choices">
+          <div>
+            <h2 id="choose-heading" className="text-lg font-semibold text-stone-900">
+              {usage.needsChoice ? "Choose how to continue" : "After your free items"}
+            </h2>
+            <p className="mt-1 text-sm text-stone-600">
+              {usage.needsChoice
+                ? "You've used your free items. Pick one of these to analyze more items."
+                : "When your free items are used, you'll pick one of these to keep analyzing."}
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {PRICING_CHOICES.map((c) => (
+              <Card key={c.id} className="flex flex-col p-5" data-testid={`choice-${c.id}`}>
+                <h3 className="font-semibold text-stone-900">{c.name}</h3>
+                <p className="mt-1 text-2xl font-semibold text-stone-900">{c.price}</p>
+                <p className="mt-1 text-sm text-stone-600">{c.blurb}</p>
+                <ul className="mt-3 flex-1 space-y-1.5 text-sm text-stone-700">
+                  {c.points.map((p) => (
+                    <li key={p} className="flex gap-2">
+                      <Check className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden /> {p}
                     </li>
                   ))}
                 </ul>
                 <div className="mt-4">
-                  {id === "enterprise" ? (
-                    <ButtonLink href="/contact" variant="secondary" className="w-full">
-                      Talk to us
-                    </ButtonLink>
+                  {canBuy.has(c.id) ? (
+                    <ChoosePlanButton choice={c.id} label={`Choose ${c.name.toLowerCase()}`} />
                   ) : (
-                    <ChoosePlanButton plan={id} label={company.plan === "trial" || company.subscription_status !== "active" ? `Choose ${p.name}` : `Switch to ${p.name}`} current={current} />
+                    <Button className="w-full" variant="secondary" disabled aria-describedby="billing-coming">
+                      Available soon
+                    </Button>
                   )}
                 </div>
-              </li>
-            );
-          })}
-        </ul>
-        {!stripeOn ? <p className="mt-2 text-xs text-stone-500">{isDemoMode() ? "Stripe isn't configured, so choosing a plan is simulated in local mode." : "Payments aren't configured on this server yet."}</p> : <p className="mt-2 text-xs text-stone-500">Payments are handled by Stripe. Plan changes after checkout are made in the billing portal.</p>}
-      </section>
-
-      {isDemoMode() && !stripeOn ? <BillingSimulator /> : null}
+              </Card>
+            ))}
+          </div>
+          {canBuy.size ? (
+            <p className="text-xs text-stone-500">Payment is handled securely by Stripe. You can switch plans, update your card or cancel any time.</p>
+          ) : (
+            <p id="billing-coming" className="rounded-lg bg-stone-100 px-3 py-2 text-sm text-stone-700" data-testid="billing-coming">
+              {BILLING_SETUP_COMING}
+            </p>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

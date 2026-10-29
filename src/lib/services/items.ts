@@ -7,7 +7,7 @@ import { ANALYSIS_PROMPT_VERSION, PRICING_PROMPT_VERSION } from "../ai/prompts";
 import { approvalChecks, blockingChecks, missingAcknowledgements } from "../approval";
 import { getCompany, type RequestContext } from "../auth/context";
 import { can, STAFF_ITEM_FIELDS } from "../auth/permissions";
-import { assertCanAnalyze } from "../billing/entitlements";
+import { assertCanAnalyze, billingChoiceRequired, isNewReservation, markItemCounted, releaseReservations, reserveAllowance, usageSummary, type AllowanceOutcome } from "../billing/entitlements";
 import { withOrgLock } from "../org-lock";
 import { findHistoryComparables } from "./history";
 import { configuredProviders } from "../comps";
@@ -21,7 +21,7 @@ import { applyPricingGuardrails, evidenceSnapshot, evidenceWarnings, insufficien
 import { tagFriendly } from "../pricing/round";
 import type { ComparableInput, UpdateItemInput } from "../schemas";
 import { canTransition, reviewStatusFor } from "../status";
-import type { ApprovalRecord, Comparable, FieldSource, Item, ItemPhoto, ItemStatus, PricingOutput, Sale } from "../types";
+import type { AnalysisJob, ApprovalRecord, Comparable, FieldSource, Item, ItemPhoto, ItemStatus, PricingOutput, Sale } from "../types";
 import { isDemoPath, loadImagesForAi, MAX_ANALYSIS_PHOTOS } from "./photos";
 
 export { ServiceError };
@@ -180,6 +180,8 @@ export async function deleteItem(ctx: RequestContext, itemId: string) {
   const repo = await getRepo();
   const photos = await repo.listPhotos(item.id);
   await repo.deleteItem(item.id);
+  // An analysis that never finished gives its reservation back; a counted item stays counted.
+  await releaseReservations(item.workspace_id, [item.id]);
   await removeStoredPhotos(photos);
 }
 
@@ -193,7 +195,9 @@ export async function deleteSale(ctx: RequestContext, saleId: string) {
   const sale = await loadSale(ctx, saleId);
   const repo = await getRepo();
   const photos = await repo.listSalePhotos(sale.id);
+  const itemIds = (await repo.listItems(sale.id)).map((i) => i.id);
   await repo.deleteSale(sale.id);
+  await releaseReservations(sale.workspace_id, itemIds);
   await removeStoredPhotos(photos);
 }
 
@@ -274,16 +278,16 @@ export function staleAnalysisMs() {
 export function queueAnalysis(
   ctx: RequestContext,
   itemId: string,
-  opts: { skipAllowanceCheck?: boolean } = {},
+  opts: { preReserved?: AllowanceOutcome } = {},
 ): Promise<{ runId: string; jobId: string | null; alreadyRunning: boolean; item: Item }> {
-  // Callers that already checked the allowance (bulk) hold the company lock themselves.
-  return opts.skipAllowanceCheck ? queueAnalysisUnlocked(ctx, itemId, opts) : withOrgLock(ctx.workspaceId, () => queueAnalysisUnlocked(ctx, itemId, opts));
+  // Callers that already reserved allowance (bulk) hold the company lock themselves.
+  return opts.preReserved ? queueAnalysisUnlocked(ctx, itemId, opts) : withOrgLock(ctx.workspaceId, () => queueAnalysisUnlocked(ctx, itemId, opts));
 }
 
 async function queueAnalysisUnlocked(
   ctx: RequestContext,
   itemId: string,
-  opts: { skipAllowanceCheck?: boolean },
+  opts: { preReserved?: AllowanceOutcome },
 ): Promise<{ runId: string; jobId: string | null; alreadyRunning: boolean; item: Item }> {
   const item = await loadItem(ctx, itemId);
   assertEditable(item);
@@ -299,16 +303,43 @@ async function queueAnalysisUnlocked(
   const live = active.find((j) => j.status === "queued" || (j.locked_until ?? "") > nowIso);
   if (live) return { runId: live.run_id ?? "", jobId: live.id, alreadyRunning: true, item };
 
-  if (!opts.skipAllowanceCheck) await assertCanAnalyze(await getCompany(item.workspace_id), 1, { itemIds: [item.id], role: ctx.role });
+  // Reserve allowance before any work starts (exact under concurrency; re-analysis uses none).
+  let allowance = opts.preReserved;
+  if (!allowance) {
+    const company = await getCompany(item.workspace_id);
+    await assertCanAnalyze(company, 1);
+    allowance = (await reserveAllowance(company, [item]))[item.id];
+    if (allowance === "blocked") throw billingChoiceRequired(company, ctx.role, (await usageSummary(company)).freeUsed);
+  }
+  const giveBack = () => (isNewReservation(allowance) ? releaseReservations(item.workspace_id, [item.id]) : Promise.resolve());
 
   const runId = randomUUID();
   const staleBefore = new Date(Date.now() - staleAnalysisMs()).toISOString();
-  const claimed = await repo.claimAnalysisRun(item.id, runId, nowIso, staleBefore);
+  let claimed: Item | null;
+  try {
+    claimed = await repo.claimAnalysisRun(item.id, runId, nowIso, staleBefore);
+  } catch (err) {
+    await giveBack();
+    throw err;
+  }
   if (!claimed) {
     const current = (await repo.getItem(item.id))!;
+    // Nothing will run for this item (e.g. it was approved meanwhile): give back a reservation made just now.
+    // If another run is in flight, it carries the reservation.
+    if (!current.current_analysis_run_id) await giveBack();
     if (current.status === "approved") throw new ServiceError(APPROVED_LOCK_MESSAGE, 409);
     return { runId: current.current_analysis_run_id ?? "", jobId: null, alreadyRunning: true, item: current };
   }
+  try {
+    return await startRun(item, claimed, runId, active, photos, nowIso);
+  } catch (err) {
+    await giveBack();
+    throw err;
+  }
+}
+
+async function startRun(item: Item, claimed: Item, runId: string, active: AnalysisJob[], photos: ItemPhoto[], nowIso: string) {
+  const repo = await getRepo();
   // A stalled job (worker gone past its lease) is superseded by the new run.
   for (const j of active) await repo.updateRow("analysis_jobs", j.id, { status: "canceled", last_error: "Superseded by a retry" });
 
@@ -362,25 +393,6 @@ async function queueAnalysisUnlocked(
  * overwrite newer results. The item stays "analyzing" until pricing is done,
  * and always ends reviewable or in an explicit error state.
  */
-/**
- * Take a queued analysis back without running it (e.g. the free items ran
- * out while it waited). The item returns to where it was, with a message.
- */
-export async function releaseQueuedRun(itemId: string, runId: string, message: string) {
-  const repo = await getRepo();
-  const item = await repo.getItem(itemId);
-  if (!item) return;
-  await repo.updateItemIfRun(itemId, runId, {
-    status: item.ai_draft ? "needs_review" : "draft",
-    ai_status: item.ai_draft ? "succeeded" : "idle",
-    ai_stage: null,
-    ai_error: message,
-    current_analysis_run_id: null,
-  });
-  await repo.updateAnalysisRun(runId, { status: "failed", error: message, error_code: "free_items_used", completed_at: new Date().toISOString() }).catch(() => undefined);
-  await log(item, "analysis_not_started", message, { run_id: runId });
-}
-
 export type RunOutcome = "succeeded" | "failed" | "retry" | "superseded";
 
 export async function runAnalysis(itemId: string, runId: string, opts: { canRetry?: (code: string) => boolean } = {}): Promise<RunOutcome> {
@@ -429,8 +441,6 @@ export async function runAnalysis(itemId: string, runId: string, opts: { canRetr
       output_tokens: result.usage?.output_tokens ?? null,
       cost_usd: result.usage?.estimated_cost_usd ?? null,
     });
-    const company = await repo.getWorkspace(item.workspace_id);
-    if (company) void import("../billing/stripe").then((m) => m.reportOverageIfNeeded(company));
 
     // Re-read: the operator may have edited fields while the AI was working.
     const fresh = await repo.getItem(item.id);
@@ -467,6 +477,9 @@ export async function runAnalysis(itemId: string, runId: string, opts: { canRetr
       // ai_status stays "running" and status stays "analyzing" until pricing finishes.
     });
     if (!updated) return "superseded";
+    // The item's first successful analysis counts once (a re-analysis finds it already counted).
+    const company = await repo.getWorkspace(updated.workspace_id);
+    if (company) await markItemCounted(company, updated);
     await repo.insertRevisions(revisions.map((r) => ({ ...r, item_id: updated.id, source: "ai" as const })));
     await repo.updateAnalysisRun(runId, {
       status: "succeeded",

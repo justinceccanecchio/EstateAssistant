@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityEntry, AnalysisRun, Comparable, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { NotFoundError, PhotoLimitError, type AdminDataset, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables } from "./repository";
+import { NotFoundError, PhotoLimitError, type AdminDataset, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables, type ItemUsageOutcome } from "./repository";
 import type { AnalysisJob } from "../types";
 
 /**
@@ -108,6 +108,21 @@ export class SupabaseRepository implements Repository {
     if (error) throw new DatabaseError(`claim job: ${error.message}`);
     const row = Array.isArray(data) ? data[0] : data;
     return (row ?? null) as AnalysisJob | null;
+  }
+  async reserveItemUsage(orgId: string, items: { itemId: string; saleId: string | null }[], opts: Parameters<Repository["reserveItemUsage"]>[2]) {
+    if (!items.length) return {};
+    // reserve_item_usage() locks the company row, so simultaneous requests on any server reserve one at a time.
+    const { data, error } = await this.client.rpc("reserve_item_usage", {
+      p_org: orgId,
+      p_items: items.map((i) => ({ item_id: i.itemId, sale_id: i.saleId })),
+      p_free_limit: opts.freeLimit,
+      p_paid_charge: opts.paidCharge,
+      p_stale_before: opts.staleBefore,
+    });
+    if (error) throw new DatabaseError(`reserve item usage: ${error.message}`);
+    const out: Record<string, ItemUsageOutcome> = {};
+    for (const r of (data ?? []) as { out_item_id: string; out_outcome: ItemUsageOutcome }[]) out[r.out_item_id] ??= r.out_outcome;
+    return out;
   }
 
   /* Sales */

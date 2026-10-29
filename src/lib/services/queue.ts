@@ -1,11 +1,10 @@
 import "server-only";
-import { PLANS } from "@/config/plans";
+import { ANALYSIS_CONCURRENCY } from "@/config/plans";
 import { getRepo } from "../db";
-import { billingEnabled, env } from "../env";
+import { env } from "../env";
 import type { AnalysisJob } from "../types";
-import { FREE_LIMIT_MESSAGE } from "@/config/plans";
-import { freeItemAvailableFor } from "../billing/entitlements";
-import { releaseQueuedRun, runAnalysis } from "./items";
+import { releaseReservations } from "../billing/entitlements";
+import { runAnalysis } from "./items";
 
 /** Errors worth retrying automatically (the service was busy or unreachable). */
 const RETRYABLE = new Set(["rate_limit", "timeout", "unavailable"]);
@@ -14,8 +13,8 @@ const BACKOFF_MS = [30_000, 120_000, 300_000];
 async function concurrencyLimits(): Promise<Record<string, number>> {
   const repo = await getRepo();
   const limits: Record<string, number> = {};
-  // With billing off every business gets the standard concurrency; plans set it when billing is on.
-  for (const ws of await repo.listWorkspaces()) limits[ws.id] = ws.is_demo || !billingEnabled() ? PLANS.business.concurrency : (PLANS[ws.plan] ?? PLANS.trial).concurrency;
+  // Every business gets the same concurrency; the item allowance is enforced by reservations, not by running one at a time.
+  for (const ws of await repo.listWorkspaces()) limits[ws.id] = ANALYSIS_CONCURRENCY;
   return limits;
 }
 
@@ -24,15 +23,10 @@ export async function processJob(job: AnalysisJob): Promise<AnalysisJob["status"
   const repo = await getRepo();
   if (!job.run_id) {
     await repo.updateRow("analysis_jobs", job.id, { status: "failed", last_error: "Job has no run id" });
+    await releaseReservations(job.org_id, [job.item_id]);
     return "failed";
   }
-  // Free start: re-check right before running (exact, since free companies run one analysis at a time).
-  const company = await repo.getWorkspace(job.org_id);
-  if (company && !(await freeItemAvailableFor(company, job.item_id))) {
-    await releaseQueuedRun(job.item_id, job.run_id, FREE_LIMIT_MESSAGE);
-    await repo.updateRow("analysis_jobs", job.id, { status: "canceled", locked_until: null, last_error: "Free items used" });
-    return "canceled";
-  }
+  // The item's allowance was reserved when this job was queued, so nothing is re-checked here.
   const outcome = await runAnalysis(job.item_id, job.run_id, { canRetry: (code) => RETRYABLE.has(code) && job.attempts < job.max_attempts });
   if (outcome === "retry") {
     const delay = BACKOFF_MS[Math.min(job.attempts - 1, BACKOFF_MS.length - 1)];
@@ -41,6 +35,9 @@ export async function processJob(job: AnalysisJob): Promise<AnalysisJob["status"
   }
   const status = outcome === "succeeded" ? "succeeded" : outcome === "superseded" ? "canceled" : "failed";
   await repo.updateRow("analysis_jobs", job.id, { status, locked_until: null, last_error: outcome === "failed" ? "Analysis failed" : null });
+  // A failed analysis (after automatic retries) gives its reservation back; a counted item is never released.
+  // A superseded run hands its reservation to the run that replaced it.
+  if (outcome === "failed") await releaseReservations(job.org_id, [job.item_id]);
   return status;
 }
 

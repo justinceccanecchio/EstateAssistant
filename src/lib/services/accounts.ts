@@ -4,7 +4,7 @@ import type { RequestContext } from "../auth/context";
 import { DEFAULT_WORKSPACE_ID } from "../auth/constants";
 import { hashPassword, hashToken, newToken, verifyPassword } from "../auth/crypto";
 import { ROLE_LABELS } from "../auth/permissions";
-import { planFor, seatUsage } from "../billing/entitlements";
+import { planName, seatUsage } from "../billing/entitlements";
 import { getRepo } from "../db";
 import { canDeliverEmail, sendLinkEmail, type EmailResult } from "../email";
 import { isDemoMode } from "../env";
@@ -170,7 +170,7 @@ export async function createInvite(ctx: RequestContext, company: Workspace, inpu
   if (members.some((m) => m.email === email)) throw new ServiceError(`${email} is already on your team.`, 409);
   const seats = await seatUsage(company);
   if (seats.members + seats.pending >= seats.limit)
-    throw new ServiceError(`Your ${planFor(company).name} plan includes ${seats.limit} team members (including pending invites). Upgrade or remove someone first.`, 402);
+    throw new ServiceError(`Your ${planName(company)} plan includes ${seats.limit} team members (including pending invites). Upgrade or remove someone first.`, 402);
   // Replace any earlier pending invite for the same email.
   for (const old of await listPendingInvites(company.id)) if (old.email === email) await repo.deleteRows("invites", { id: old.id });
   const token = newToken();

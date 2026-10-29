@@ -1,88 +1,77 @@
 import type { PlanId } from "@/lib/types";
 
 /**
- * Subscription plans. PLACEHOLDER prices and allowances — change them here.
- * AI analysis of one item costs roughly $0.05–$0.15 with the default model,
- * so allowances are sized to keep each plan's AI cost below its price.
+ * EstateAssistant pricing. Change prices and wording here.
+ *
+ * - Every real business gets its first FREE_ITEMS successfully analyzed items
+ *   free, once, shared across all its users and projects.
+ * - After that, the business chooses either pay-per-item or unlimited.
+ *
+ * An "item" is one inventory record whose photos the AI has successfully
+ * analyzed, however many photos it has. Its first successful analysis counts
+ * once; re-analyzing it, failed analyses and automatic retries never count;
+ * deleting it doesn't give the item back.
  */
-export interface Plan {
-  id: PlanId;
+export const FREE_ITEMS = 100;
+export const PER_ITEM_PRICE_USD = 0.1;
+export const UNLIMITED_MONTHLY_USD = 99;
+
+/** The two choices offered once the free items are used. */
+export type PricingChoiceId = "per_item" | "unlimited";
+
+export interface PricingChoice {
+  id: PricingChoiceId;
   name: string;
-  /** USD per month; null = custom (contact sales). */
-  priceMonthly: number | null;
-  seats: number;
-  /** AI-analyzed items included per billing period. */
-  itemsPerPeriod: number;
-  /** Analyses processed at the same time for this company. */
-  concurrency: number;
+  price: string;
   blurb: string;
-  features: string[];
-  /** Env var holding the Stripe Price id for checkout. */
-  stripePriceEnv?: string;
+  points: string[];
+  /** Env var holding the Stripe Price id (next stage). */
+  stripePriceEnv: string;
 }
 
-/** One-time free allowance for every new company: distinct items successfully analyzed, never resets. */
-export const FREE_ITEMS = 25;
-export const FREE_OFFER = "Your first 25 items are free. Choose a plan to continue after that. No credit card required to get started.";
-export const FREE_CTA = "Try 25 items free";
-export const FREE_LIMIT_MESSAGE = "You’ve used your 25 free items. Choose a plan to continue.";
-/** How an item is counted, shown wherever usage appears. */
-export const ITEM_COUNT_NOTE = "An item counts once the AI has successfully read its photos. Several photos of one item are one item, and failed analyses don't count.";
+export const PRICING_CHOICES: PricingChoice[] = [
+  {
+    id: "per_item",
+    name: "Pay per item",
+    price: `$${PER_ITEM_PRICE_USD.toFixed(2)} per item`,
+    blurb: "For occasional sales. Pay only for the items you analyze.",
+    points: ["$0.10 for each new item analyzed", "Re-analyzing an item is free", "No monthly fee"],
+    stripePriceEnv: "STRIPE_PRICE_PER_ITEM",
+  },
+  {
+    id: "unlimited",
+    name: "Unlimited",
+    price: `$${UNLIMITED_MONTHLY_USD}/month`,
+    blurb: "For busy companies. Analyze as many items as you need.",
+    points: ["Unlimited analyzed items", "All your team members", "Cancel any time"],
+    stripePriceEnv: "STRIPE_PRICE_UNLIMITED",
+  },
+];
 
-export const PLANS: Record<PlanId, Plan> = {
-  trial: {
-    // Internal id kept as "trial" so existing companies and data keep working; shown as "Free start".
-    id: "trial",
-    name: "Free start",
-    priceMonthly: 0,
-    seats: 3,
-    itemsPerPeriod: FREE_ITEMS,
-    // One analysis at a time, so the 25-item limit is exact even under simultaneous requests.
-    concurrency: 1,
-    blurb: "Your first 25 items are free",
-    features: ["Everything in Professional", "25 AI-analyzed items, one time", "No credit card required"],
-  },
-  professional: {
-    id: "professional",
-    name: "Professional",
-    priceMonthly: 75,
-    seats: 3,
-    itemsPerPeriod: 750,
-    concurrency: 2,
-    blurb: "For companies running a sale or two a month",
-    features: ["3 team members", "750 AI-analyzed items / month", "Unlimited sales & manual pricing", "Client estimate reports", "Sale-day selling & settlement"],
-    stripePriceEnv: "STRIPE_PRICE_PROFESSIONAL",
-  },
-  business: {
-    id: "business",
-    name: "Business",
-    priceMonthly: 150,
-    seats: 10,
-    itemsPerPeriod: 2000,
-    concurrency: 4,
-    blurb: "For busy companies with crews in several houses",
-    features: ["10 team members", "2,000 AI-analyzed items / month", "Faster processing (4 at a time)", "Everything in Professional"],
-    stripePriceEnv: "STRIPE_PRICE_BUSINESS",
-  },
-  enterprise: {
-    id: "enterprise",
-    name: "Enterprise",
-    priceMonthly: null,
-    seats: 50,
-    itemsPerPeriod: 20000,
-    concurrency: 8,
-    blurb: "More than 2,000 items a month, or several locations",
-    features: ["Priced separately for your volume", "Custom seats", "Priority support", "Onboarding help"],
-  },
+export const FREE_OFFER = `Your first ${FREE_ITEMS} analyzed items are free. No credit card required.`;
+/** How an item is counted, shown wherever usage appears. */
+export const ITEM_COUNT_NOTE =
+  "An item counts once, the first time the AI successfully reads its photos — however many photos it has. Re-analyzing it, failed analyses and automatic retries don't count, and deleting an item doesn't give it back.";
+export const BILLING_SETUP_COMING =
+  "Billing setup is coming soon. You can't choose a plan yet, and nothing will be charged. Your items, photos, prices and reports stay available, and you can keep pricing items by hand.";
+
+/** Shown when a business has used its free items and has no paid choice active. */
+export function freeItemsUsedMessage(isOwner: boolean) {
+  return isOwner
+    ? `You've used your ${FREE_ITEMS} free items. To analyze more, choose pay-per-item ($${PER_ITEM_PRICE_USD.toFixed(2)} each) or unlimited ($${UNLIMITED_MONTHLY_USD}/month) in Plan & usage. Your existing work stays available.`
+    : `Your company has used its ${FREE_ITEMS} free items. Ask your company owner to choose pay-per-item or unlimited to analyze more. Your existing work stays available.`;
+}
+
+/** Display names for every plan id a company record can hold. */
+export const PLAN_NAMES: Record<PlanId, string> = {
+  trial: "Free",
+  per_item: "Pay per item",
+  unlimited: "Unlimited",
+  // Earlier plans, kept so any existing records still display correctly.
+  professional: "Professional (earlier plan)",
+  business: "Business (earlier plan)",
+  enterprise: "Enterprise (earlier plan)",
 };
 
-/**
- * Extra analyzed items beyond the Professional allowance, when an owner turns
- * it on — only up to SEPARATE_PRICING_ABOVE items a month in total.
- */
-export const OVERAGE = { perItems: 100, priceUsd: 12, stripePriceEnv: "STRIPE_PRICE_OVERAGE" } as const;
-
-/** Anything over this many analyzed items per month is priced separately (custom quote), never charged automatically. */
-export const SEPARATE_PRICING_ABOVE = 2000;
-
-export const PUBLIC_PLANS: PlanId[] = ["professional", "business", "enterprise"];
+/** Analyses processed at the same time for one company. Allowance limits don't depend on this. */
+export const ANALYSIS_CONCURRENCY = 4;

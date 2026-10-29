@@ -6,7 +6,8 @@ import { api, fixtures, trackConsoleErrors } from "./helpers";
 
 const stamp = Date.now();
 const photo = (name: string, i = 0) => ({ name, mimeType: "image/jpeg", buffer: readFileSync(fixtures[i % fixtures.length]) });
-const NO_UPSELL = /choose a plan|free items|free trial|upgrade|subscription|billing/i;
+// The only plan wording a new business sees is the free-items count; nothing pushes a purchase.
+const NO_UPSELL = /choose a plan|free trial|upgrade|subscription|billing/i;
 
 async function newBusiness(page: Page, tag: string) {
   const email = `${tag}-${stamp}@journey.test`;
@@ -63,6 +64,8 @@ test("new visitor → sign up → project → upload → analyze → review → 
   await expect(page).toHaveURL(new RegExp(`/sales/${saleId}$`));
   await waitUntilAnalyzed(page, saleId, 2);
   await expect(page.getByText(NO_UPSELL)).toHaveCount(0);
+  await page.reload(); // the header count is drawn on page load
+  await expect(page.getByTestId("free-usage")).toContainText("2 of 100 free items used");
 
   // Open the two-photo item: both photos belong to it.
   const items = (await api(page, "GET", `/api/sales/${saleId}/items`)).body.items as { id: string; item_number: number }[];

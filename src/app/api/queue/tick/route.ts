@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { env } from "@/lib/env";
+import { reportPendingUsage } from "@/lib/billing/stripe";
 import { drainQueue } from "@/lib/services/queue";
 
 export const maxDuration = 300;
@@ -16,6 +17,11 @@ export async function GET(req: Request) {
   if (env.cronSecret && req.headers.get("authorization") !== `Bearer ${env.cronSecret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const processed = await drainQueue({ deadlineMs: 270_000 });
-  return NextResponse.json({ processed });
+  const processed = await drainQueue({ deadlineMs: 240_000 });
+  // Pay-per-item usage that couldn't reach Stripe earlier is retried here (no-op while billing is off).
+  const usageReported = await reportPendingUsage().catch((err) => {
+    console.error("usage reporting failed", err);
+    return 0;
+  });
+  return NextResponse.json({ processed, usageReported });
 }

@@ -4,9 +4,9 @@ import { getCompany } from "@/lib/auth/context";
 import { startCheckout } from "@/lib/billing/stripe";
 import { route, readJson } from "@/lib/http";
 
-const Schema = z.object({ plan: z.enum(["professional", "business"]) });
+const Schema = z.object({ plan: z.enum(["per_item", "unlimited"]) });
 
-// Not `write`: a company whose trial ended must still be able to subscribe.
+// Not `write`: a company that has used its free items must still be able to choose a plan.
 export const POST = route({ perm: "billing" }, async ({ ctx, req }) => {
   assertBillingEnabled();
   const { plan } = Schema.parse(await readJson(req));

@@ -64,11 +64,14 @@ test("every top-left logo returns home", async ({ page }) => {
   }
 });
 
-test("billing is suspended: no billing page, and checkout can't start", async ({ page }) => {
+test("payments are off: no checkout, no old plans, and the sample company isn't metered", async ({ page }) => {
   await signUp(page, `Bill Co ${stamp}`);
-  await expect(page.getByRole("link", { name: "Billing" })).toHaveCount(0);
-  await page.goto("/billing");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  // Owners see Plan & usage (free items and the coming choices); nothing can be bought yet.
+  await expect(page.getByRole("link", { name: "Plan & usage" }).first()).toBeVisible();
+  expect((await api(page, "POST", "/api/billing/checkout", { plan: "per_item" })).status).toBe(404);
   expect((await api(page, "POST", "/api/billing/checkout", { plan: "professional" })).status).toBe(404);
   expect((await api(page, "POST", "/api/billing/overage", { allowed: true })).status).toBe(404);
+  await signInDemo(page);
+  await page.goto("/dashboard");
+  await expect(page.getByTestId("free-usage")).toHaveCount(0);
 });

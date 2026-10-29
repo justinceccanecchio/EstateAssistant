@@ -64,7 +64,8 @@ export interface WorkspaceSettings {
 }
 
 export type Role = "owner" | "admin" | "pricer" | "staff";
-export type PlanId = "trial" | "professional" | "business" | "enterprise";
+/** "trial" is the free start; "professional", "business" and "enterprise" are earlier plans kept for existing records. */
+export type PlanId = "trial" | "per_item" | "unlimited" | "professional" | "business" | "enterprise";
 export type SubscriptionStatus = "trialing" | "active" | "past_due" | "canceled" | "incomplete";
 
 /** A company (organization). Kept as "workspace" in code for continuity. */
@@ -182,6 +183,27 @@ export interface LoginToken {
   purpose?: "login" | "verify_email" | "reset_password";
   /** True only when the link was actually sent by email — the only proof of owning the address. */
   email_delivered?: boolean;
+  created_at: string;
+}
+
+/**
+ * One item's use of the analysis allowance: reserved when its analysis is
+ * queued, counted when its first analysis succeeds, released (deleted) if
+ * that analysis fails. Kept when the item is deleted (no foreign key), so
+ * deleting an item never gives the allowance back.
+ */
+export interface ItemUsage {
+  id: string;
+  org_id: string;
+  item_id: string;
+  sale_id: string | null;
+  status: "reserved" | "counted";
+  /** free = one of the free items; per_item = charged at the per-item price; unlimited = covered by the monthly plan; legacy = counted before this pricing (never charged). */
+  charge: "free" | "per_item" | "unlimited" | "legacy";
+  reserved_at: string;
+  counted_at: string | null;
+  /** Pay-per-item only: when this item was reported to Stripe's usage meter. */
+  stripe_reported_at: string | null;
   created_at: string;
 }
 

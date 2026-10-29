@@ -1,7 +1,7 @@
 import { TeamManager } from "@/components/team/team-manager";
 import { getCompany, requirePageContext } from "@/lib/auth/context";
 import { ROLE_DESCRIPTIONS } from "@/lib/auth/permissions";
-import { planFor, seatUsage } from "@/lib/billing/entitlements";
+import { planName, seatUsage } from "@/lib/billing/entitlements";
 import { listMembers, listPendingInvites } from "@/lib/services/accounts";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +23,7 @@ export default async function TeamPage() {
         invites={invites.map((i) => ({ id: i.id, email: i.email, role: i.role, expires_at: i.expires_at }))}
         seats={seats}
         descriptions={ROLE_DESCRIPTIONS}
-        planName={planFor(company).name}
+        planName={planName(company)}
       />
     </div>
   );

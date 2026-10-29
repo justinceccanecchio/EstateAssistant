@@ -101,22 +101,3 @@ describe("sample data never becomes real pricing evidence", () => {
     expect(comps[0].verified).toBe(false);
   });
 });
-
-describe("anything over 2,000 items a month is priced separately", () => {
-  it("only Professional can turn on extra items, and never past 2,000", async () => {
-    const { overagePolicy, assertCanAnalyze } = await import("@/lib/billing/entitlements");
-    expect(overagePolicy({ plan: "trial", overage_allowed: false })).toBe("none");
-    expect(overagePolicy({ plan: "professional", overage_allowed: false })).toBe("up_to_cap");
-    expect(overagePolicy({ plan: "business", overage_allowed: false })).toBe("separate");
-    expect(overagePolicy({ plan: "business", overage_allowed: true })).toBe("existing"); // an earlier setting is kept as agreed
-    expect(overagePolicy({ plan: "enterprise", overage_allowed: false })).toBe("contract");
-
-    const repo = await (await import("@/lib/db")).getRepo();
-    const pro = await repo.createWorkspace({ name: "Pro Co", plan: "professional", subscription_status: "active", overage_allowed: true });
-    await expect(assertCanAnalyze(pro, 1000)).resolves.toBeUndefined(); // 1,000 ≤ 2,000 with extra items on
-    await expect(assertCanAnalyze(pro, 2001)).rejects.toThrow(/over 2,000 items per month will be priced separately/);
-    const biz = await repo.createWorkspace({ name: "Biz Co", plan: "business", subscription_status: "active" });
-    await expect(assertCanAnalyze(biz, 2000)).resolves.toBeUndefined();
-    await expect(assertCanAnalyze(biz, 2001)).rejects.toThrow(/priced separately/);
-  });
-});

@@ -60,6 +60,10 @@ export default defineConfig({
       QWEN_API_KEY: "",
       DASHSCOPE_API_KEY: "",
       CRON_SECRET: "",
+      // Payments stay off in tests, whatever .env.local says.
+      BILLING_ENABLED: "false",
+      STRIPE_SECRET_KEY: "",
+      STRIPE_WEBHOOK_SECRET: "",
       EBAY_CLIENT_ID: "",
       EBAY_CLIENT_SECRET: "",
       SEARCH_PROVIDER: "",

@@ -1,11 +1,11 @@
 import "server-only";
 import { approvalChecks, blockingChecks } from "../approval";
 import { getCompany, type RequestContext } from "../auth/context";
-import { assertCanAnalyze, freeItemUsage, freeLimitMessage, isFreeStart } from "../billing/entitlements";
+import { assertCanAnalyze, billingChoiceRequired, isNewReservation, releaseReservations, reserveAllowance, usageSummary } from "../billing/entitlements";
 import { withOrgLock } from "../org-lock";
 import { aiConfigured } from "../ai";
 import { getRepo } from "../db";
-import { AI_NOT_CONFIGURED_MESSAGE, billingEnabled } from "../env";
+import { AI_NOT_CONFIGURED_MESSAGE } from "../env";
 import type { ItemPatch } from "../db/repository";
 import { ServiceError } from "../errors";
 import { formatMoney } from "../format";
@@ -181,32 +181,26 @@ export async function runBulkAction(ctx: RequestContext, saleId: string, target:
         return true;
       });
       let queued = 0;
-      // Check-and-enqueue as one step per company, so simultaneous requests can't overshoot a limit.
+      // Reserve allowance for the whole selection in one atomic step (exact across requests and servers):
+      // items already counted or waiting use none; new ones fill the free items left, in order.
       await withOrgLock(ctx.workspaceId, async () => {
         const company = await getCompany(ctx.workspaceId);
-        let toQueue = eligible;
-        if (billingEnabled() && isFreeStart(company) && !company.is_demo) {
-          // Free start: items already counted (or waiting) don't use a new free item; the rest fill what's left.
-          const free = await freeItemUsage(company.id);
-          let left = free.remaining;
-          toQueue = eligible.filter((i) => {
-            if (free.counted.has(i.id) || free.pending.has(i.id)) return true;
-            if (left > 0) {
-              left -= 1;
-              return true;
-            }
-            skipped.push({ item_number: i.item_number, reason: freeLimitMessage(ctx.role) });
-            return false;
-          });
-          if (!toQueue.length && eligible.length) throw new ServiceError(freeLimitMessage(ctx.role), 402, { code: "free_items_used" });
-        } else {
-          await assertCanAnalyze(company, eligible.length, { role: ctx.role });
-        }
+        await assertCanAnalyze(company, eligible.length);
+        const allowance = await reserveAllowance(company, eligible);
+        const blockedReason = billingChoiceRequired(company, ctx.role, 0).message;
+        const toQueue = eligible.filter((i) => {
+          if (allowance[i.id] !== "blocked") return true;
+          skipped.push({ item_number: i.item_number, reason: blockedReason });
+          return false;
+        });
+        if (!toQueue.length && eligible.length) throw billingChoiceRequired(company, ctx.role, (await usageSummary(company)).freeUsed);
         for (const i of toQueue) {
           try {
-            const r = await queueAnalysis(ctx, i.id, { skipAllowanceCheck: true });
+            const r = await queueAnalysis(ctx, i.id, { preReserved: allowance[i.id] });
             if (!r.alreadyRunning) queued += 1;
           } catch (err) {
+            // queueAnalysis gives back reservations it made; this covers any it never reached.
+            if (isNewReservation(allowance[i.id])) await releaseReservations(company.id, [i.id]).catch(() => undefined);
             skipped.push({ item_number: i.item_number, reason: err instanceof Error ? err.message : "Couldn't queue" });
           }
         }

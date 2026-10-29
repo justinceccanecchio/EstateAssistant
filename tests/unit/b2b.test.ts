@@ -111,15 +111,20 @@ describe("roles and plan access", () => {
     expect(can("admin", "billing")).toBe(false);
     expect(can("owner", "billing")).toBe(true);
   });
-  it("the free start never expires; past due and canceled are read-only", async () => {
+  it("billing never makes a company read-only; a failed payment on a paid plan shows a message", async () => {
     const { accessState } = await import("@/lib/billing/entitlements");
     const ws = (over: Partial<Workspace>) => ({ is_demo: false, plan: "trial", subscription_status: "trialing", trial_ends_at: null, ...over }) as Workspace;
     expect(accessState(ws({})).writable).toBe(true);
     // An old trial end date in the past no longer locks anyone out.
     expect(accessState(ws({ trial_ends_at: new Date(Date.now() - 86400000).toISOString() })).writable).toBe(true);
-    expect(accessState(ws({ subscription_status: "past_due" })).message).toMatch(/payment/i);
-    expect(accessState(ws({ subscription_status: "canceled" })).writable).toBe(false);
-    expect(accessState(ws({ subscription_status: "active" })).writable).toBe(true);
+    for (const status of ["past_due", "canceled", "incomplete", "active"] as const) expect(accessState(ws({ plan: "unlimited", subscription_status: status })).writable).toBe(true);
+    const before = process.env.BILLING_ENABLED;
+    process.env.BILLING_ENABLED = "true";
+    expect(accessState(ws({ plan: "unlimited", subscription_status: "past_due" })).message).toMatch(/payment didn't go through/);
+    expect(accessState(ws({ plan: "unlimited", subscription_status: "active" })).message).toBeNull();
+    process.env.BILLING_ENABLED = "false";
+    expect(accessState(ws({ plan: "unlimited", subscription_status: "past_due" })).message).toBeNull(); // billing off: nothing to fix
+    process.env.BILLING_ENABLED = before;
   });
   it("rounds to tag-friendly prices", () => {
     expect([3.4, 17.6, 43, 138, 612].map(tagFriendly)).toEqual([3, 18, 45, 140, 600]);
@@ -157,13 +162,13 @@ describe("company services", () => {
     expect((await accounts.signInWithPassword("uma@unit.test", "a-long-password")).orgId).toBe(ownerCtx.workspaceId);
   });
 
-  it("never removes or demotes the last owner, and enforces seats", async () => {
+  it("never removes or demotes the last owner; team size isn't limited by the pricing", async () => {
     await expect(accounts.changeRole(ownerCtx, ownerCtx.userId!, "admin")).rejects.toThrow(/at least one owner/);
     await expect(accounts.removeMember(ownerCtx, ownerCtx.userId!)).rejects.toThrow(/at least one owner/);
     const company = (await repo.getWorkspace(ownerCtx.workspaceId))!;
     await accounts.createInvite(ownerCtx, company, { email: "a@unit.test", role: "staff" }, "http://x");
     await accounts.createInvite(ownerCtx, company, { email: "b@unit.test", role: "pricer" }, "http://x");
-    await expect(accounts.createInvite(ownerCtx, company, { email: "c@unit.test", role: "staff" }, "http://x")).rejects.toThrow(/includes 3 team members/);
+    await expect(accounts.createInvite(ownerCtx, company, { email: "c@unit.test", role: "staff" }, "http://x")).resolves.toBeTruthy();
   });
 
   it("bulk approve approves only items that pass every check", async () => {

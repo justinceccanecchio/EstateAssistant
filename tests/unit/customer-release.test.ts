@@ -29,9 +29,9 @@ beforeAll(async () => {
 });
 
 describe("no plans or payment in the way", () => {
-  it("a free-start company can analyze past 25 items and is never read-only", async () => {
+  it("no subscription state blocks work, team size is unlimited, and payments can't start", async () => {
     const ws = await repo.createWorkspace({ name: "Open Co", plan: "trial", subscription_status: "trialing" });
-    await expect(ent.assertCanAnalyze(ws, 30)).resolves.toBeUndefined();
+    await expect(ent.assertCanAnalyze(ws, 30)).resolves.toBeUndefined(); // the free items are enforced by reservations (item-allowance tests)
     const canceled = await repo.createWorkspace({ name: "Old Co", plan: "professional", subscription_status: "canceled" });
     expect(ent.accessState(canceled).writable).toBe(true); // records kept; nothing blocks work
     expect((await ent.seatUsage(ws)).limit).toBe(Number.POSITIVE_INFINITY);

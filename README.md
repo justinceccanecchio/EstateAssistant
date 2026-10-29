@@ -22,7 +22,7 @@ A service for estate-sale businesses: **Start a project → upload photos → re
 - [Supabase setup](#supabase-setup)
 - [AI configuration](#ai-configuration)
 - [Comparable pricing: what works and what doesn't](#comparable-pricing)
-- [Plans, limits and billing](#plans-limits-and-billing)
+- [Pricing and usage](#pricing-and-usage)
 - [Platform admin dashboard](#platform-admin-dashboard)
 - [Accounts and data isolation](#accounts-and-data-isolation)
 - [Testing](#testing)
@@ -72,7 +72,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Local demo storage (`.data/`) | ✅ Implemented and tested |
 | Anthropic Claude vision + AI pricing | ✅ Key and model check verified against the live API; request/response handling also tested against a local fake API server |
 | Qwen vision (Alibaba Cloud Model Studio) | ✅ One real photo analysis verified against the live international API; error handling tested against a local fake API server |
-| Supabase database + storage (all five migrations) | ⚠️ Implemented, **not verified against a live project** |
+| Supabase database + storage | ✅ First five migrations applied to the live project and verified; `20261101000000_item_usage.sql` written and tested on a throwaway Postgres, **not yet applied** |
 | eBay Browse API (active listings → asking-price candidates) | ✅ Production authentication and live searches verified |
 | Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
 | Facebook Marketplace | Manual entry only (no public API) |
@@ -83,7 +83,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
 | Stripe Checkout / portal / webhooks / overage meter | ⚠️ Implemented against the official SDK types, **not run against Stripe** (no keys). Demo mode uses a labeled simulator |
 | Email (Resend) for invites, magic links, confirmation and password reset | ✅ Live delivery verified (Resend test sender; a verified domain is needed to email anyone else) |
-| Supabase migrations (all five, in `supabase/migrations/`) | ⚠️ Written and checked against the code, **not applied to a live project** |
+| Supabase migrations (six, in `supabase/migrations/`) | The sixth (`item_usage`) must be applied when this pricing is deployed |
 
 ---
 
@@ -186,7 +186,7 @@ tests/unit, tests/e2e        ← Vitest + Playwright
 
 ### Data model
 
-Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, then `20261025000000_admin_accounts.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, `20261025000000_admin_accounts.sql`, then `20261101000000_item_usage.sql`):
 
 | Table | Purpose |
 | --- | --- |
@@ -244,7 +244,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run all five migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit` and `email_outbox`), the `create_item()`, `reserve_item_numbers()` and `claim_next_job()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
+2. Run all six migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit`, `email_outbox` and `item_usage`), the `create_item()`, `reserve_item_numbers()`, `claim_next_job()` and `reserve_item_usage()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
 4. Optional: seed the demo company with `npm run db:seed` (its one-click sign-in only works in local demo mode, so on Supabase create your own company at `/signup`).
 5. Open **Settings** and use **Test connection** to confirm.
@@ -293,18 +293,47 @@ To add a new source, implement `ComparableProvider` in `src/lib/comps/providers/
 
 ---
 
-## Plans, limits and billing
+## Pricing and usage
 
-> **Suspended in this release.** With `BILLING_ENABLED` unset, nobody is asked to choose a plan or pay: plan limits, the free allowance, seat limits and read-only states are off; checkout, portal, overage and simulator endpoints return 404; the Billing page isn't offered. Existing subscription records are kept unchanged, and the Stripe webhook still syncs any real subscription if Stripe is configured. The rules below apply only when `BILLING_ENABLED=true`.
+Pricing lives in `src/config/plans.ts`:
+- **Free:** every real business gets its **first 100 successfully analyzed items free, once**, shared across all its users and projects.
+- **After that, the business chooses** **pay per item ($0.10)** or **unlimited ($99/month)**.
 
-Plans are placeholders in `src/config/plans.ts` (Professional $75/mo: 3 seats, 750 AI-analyzed items; Business $150/mo: 10 seats, 2,000 items; Enterprise: custom). **Every new company's first 25 items are free** — a one-time allowance of 25 distinct, successfully analyzed items, shared by the team, with no time limit. **Anything over 2,000 items per month is priced separately** and is never charged automatically. On Professional an owner may allow extra items at $12 per 100, up to 2,000 a month in total. An item counts each time the AI reads its photos (re-analyzing counts again). One item analysis costs roughly $0.05–$0.15 with the default model, so allowances are sized to keep AI cost well under the price.
+**Payments (Stripe) are built but switched off** until `BILLING_ENABLED=true`. While off, the choices show "Billing setup is coming soon", the checkout and portal endpoints return 404, webhook events are acknowledged and ignored, and no subscription unlocks anything.
 
-- Only AI photo analysis is metered. Manual pricing, estimates, selling and settlement are unlimited.
-- Queued and running analyses count toward the allowance, so bulk requests can't overshoot. Past the limit, new analysis is refused with a clear message. Extra items can only be switched on for Professional (up to 2,000 a month); an overage setting that was already on for a Business company is kept as it was.
-- **Free start:** an item counts once the AI has successfully read its photos. Several photos of one item are one item; re-analyzing, repeated clicks and failed analyses don't use a new free item; deleting items doesn't give any back. The 25th item finishes normally; before item 26 an owner must choose a plan ("You’ve used your 25 free items. Choose a plan to continue."), and other team members are told to ask their owner. Enforced on the server: requests are checked and queued one at a time per company, bulk requests fill only what's left, and free companies' analyses run one at a time with a final check before each, so simultaneous requests can't overshoot. Nothing is charged automatically. Existing trial companies keep their recorded usage and items; old trial end dates no longer lock anyone out. The demo company never uses a real allowance.
-- Payment failed or subscription canceled → the company is **read-only** (HTTP 402 on writes, red banner); viewing and exports still work.
-- With `STRIPE_*` set: Checkout creates the subscription, `/api/billing/webhook` (signature-verified) keeps plan, status and period in sync, overage units are reported to a Stripe meter. Without Stripe in local demo mode, choosing a plan is simulated and a billing simulator switches states.
-- Background analysis: requests enqueue durable jobs; `after()` drains the queue right away and `GET /api/queue/tick` (Vercel Cron every minute, `vercel.json`) picks up anything left, including jobs whose worker died (lease expiry). Per-company concurrency comes from the plan.
+With billing on (`src/lib/billing/stripe.ts`):
+- **Checkout.** Owners pick a choice on Plan & usage and pay on Stripe Checkout. Unlimited is a $99/month price; pay-per-item is a $0.10 metered price fed by the `analyzed_items` Billing Meter.
+- **Webhook.** `/api/billing/webhook` verifies the signature, then looks up the subscription's current state from Stripe for `checkout.session.completed`, `customer.subscription.created/updated/deleted` and `invoice.paid/payment_failed`, so late or out-of-order events can't overwrite newer state.
+- **Usage reporting.** Each newly counted pay-per-item item is sent to the meter once, using the usage record's id as the event identifier, so a retry is never billed twice. Anything that fails is retried by the queue tick.
+- **Canceling.** A canceled subscription returns the business to the free start (used free items stay used).
+- **Failed payments.** A failed payment never locks existing work; it only pauses analysis of new items, with a message to update the card.
+- **Customer portal.** "Manage payment and invoices" opens Stripe's customer portal.
+- **Test keys on the live site.** On a Vercel production deployment, Stripe test keys are refused unless `ALLOW_STRIPE_TEST_MODE=true`.
+- **Library version.** The Stripe library (v23) uses API version `2026-09-30.endive`, matching the webhook destination.
+
+**What counts as an item:** one inventory record whose photos the AI successfully analyzed, however many photos it has.
+- Its first successful analysis counts once.
+- Re-analysis, failed analyses and automatic retries never count.
+- Deleting an item doesn't give it back.
+- Manual pricing, estimates, selling and settlement are never metered. The demo company is never metered.
+
+**How it's enforced (`item_usage` table, `src/lib/billing/entitlements.ts`):**
+- **Reserve before processing.** Allowance is reserved before an analysis is queued, by `reserve_item_usage()` in Postgres (locked per company) or by an atomic write in local mode. Simultaneous and bulk requests on any server can't exceed 100 or count an item twice.
+- **Count on first success.** When the analysis succeeds, the reservation becomes *counted*.
+- **Release on failure.** If the analysis fails (after automatic retries), the reservation is released. Deleting an item still waiting for analysis also releases its reservation.
+- **Clean up stale reservations.** Reservations left by work that ended without finishing are released after 30 minutes.
+- **Past 100 with no paid choice,** new analyses get HTTP 402 `billing_choice_required`:
+  - Owners see the two choices.
+  - Other team members are told to ask the owner.
+  - Existing work stays available, and re-analyzing a counted item is still allowed.
+- **Usage display.** Owners see "N of 100 free items used" in the header and on **Plan & usage** (`/billing`).
+- **Existing usage was carried over, not reset.** Items already analyzed by real AI were counted in the order they were analyzed: the first 100 as free items, anything beyond as *legacy*, which is counted but never charged.
+- **Subscriptions.** A company counts as paid only with an **active** subscription on `per_item` or `unlimited`. Earlier paid plans (Professional, Business, Enterprise) keep working. Team size isn't limited.
+
+**Other rules:**
+- With billing on, a failed payment or canceled subscription makes the company **read-only** (HTTP 402 on writes); viewing and exports still work.
+- While billing is off, a daily safeguard (`ANALYSIS_DAILY_LIMIT`) limits runaway use.
+- Background analysis: requests enqueue durable jobs; `after()` drains the queue right away and `GET /api/queue/tick` (Vercel Cron every minute) picks up anything left, including jobs whose worker died.
 
 ## Platform admin dashboard
 
@@ -351,7 +380,7 @@ npm run test:e2e  # 28 Playwright tests (desktop + phone)
 
 ## Deploying to Vercel
 
-1. Create the Supabase project and run all five migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
+1. Create the Supabase project and run all six migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
 2. Import the GitHub repository in Vercel. The framework is detected as Next.js.
 3. Set the environment variables (Production): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, the AI key(s) and `AI_PROVIDER`, the eBay keys, `RESEND_API_KEY` and `EMAIL_FROM` (an address on your verified domain), `APP_URL` (the public URL, used for tag QR codes), `CRON_SECRET` (any long random string), and `PLATFORM_ADMIN_EMAILS` if you want admins pre-approved. Leave `EMAIL_TRANSPORT`, `DEMO_SEED`, `ENABLE_DEMO_COMPANY` and `SIGNUP_LIMIT_PER_HOUR` unset.
 4. Deploy. Analysis runs after the response via `after()` (Vercel `waitUntil`), with `maxDuration = 300` on the analyze and queue routes. The `vercel.json` cron calls `/api/queue/tick` every minute to pick up queued or interrupted analyses; per-minute crons need a paid Vercel plan.
