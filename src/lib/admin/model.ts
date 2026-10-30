@@ -25,6 +25,12 @@ export const NON_REAL_PROVIDERS = new Set(["mock", "demo_fixture", "rules", "ai_
 export const ACTIVE_DAYS = 30;
 export const ACTIVE_DEFINITION = `Signed in within the last ${ACTIVE_DAYS} days (based on the most recent sign-in; activity between sign-ins isn't tracked).`;
 
+/** Platform revenue isn't reported here, so this states the payment setting rather than showing a total. */
+export const revenueStatusMessage = (paymentsEnabled: boolean) =>
+  paymentsEnabled
+    ? "Payments are enabled. Revenue reporting is not yet available here. View payments and invoices in Stripe."
+    : "Payments are currently disabled. Revenue reporting is not yet available here.";
+
 /** Plain-language failure reasons. Raw error text is never shown (it can contain internal details). */
 export const FAILURE_REASONS: Record<string, string> = {
   rate_limit: "AI service was busy (rate limited)",

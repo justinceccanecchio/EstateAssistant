@@ -135,7 +135,10 @@ test("sample data never appears; empty states, filters and pagination work; mobi
   }
   await admin.goto("/admin");
   await expect(admin.getByText("Heritage Estate Services")).toHaveCount(0);
-  await expect(admin.getByTestId("revenue-note")).toContainText("Not tracked yet");
+  // Payments are off in tests. No revenue figure is shown, because the totals aren't known here.
+  await expect(admin.getByTestId("revenue-note")).toContainText("Payments are currently disabled. Revenue reporting is not yet available here.");
+  await expect(admin.getByTestId("revenue-note")).toContainText("not EstateAssistant revenue");
+  await expect(admin.getByTestId("revenue-note")).not.toContainText("$");
   await admin.goto("/admin/sales-records?from=2099-01-01");
   await expect(admin.getByText("No customer-recorded sales match these filters.")).toBeVisible();
   await admin.goto("/admin/users?page=999");

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { StripeSetupCheck } from "@/components/admin/stripe-check";
-import { fmtDateTime, NOT_TRACKED, PageTitle, StatCard, Tabs, usd } from "@/components/admin/ui";
+import { fmtDateTime, PageTitle, StatCard, Tabs, usd } from "@/components/admin/ui";
 import { loadRealScope } from "@/lib/admin/data";
-import { ACTIVE_DEFINITION, overview } from "@/lib/admin/model";
+import { ACTIVE_DEFINITION, overview, revenueStatusMessage } from "@/lib/admin/model";
 import { requirePlatformAdmin } from "@/lib/auth/context";
+import { billingEnabled } from "@/lib/env";
 
 export const metadata = { title: "Admin" };
 
@@ -39,7 +40,7 @@ export default async function AdminOverview() {
           Platform revenue
         </h2>
         <p className="mt-1 text-stone-600" data-testid="revenue-note">
-          {NOT_TRACKED}. Payment tracking isn&apos;t enabled and paid plans are switched off, so no revenue is shown. Customer-recorded estate-sale transactions are listed separately under{" "}
+          {revenueStatusMessage(billingEnabled())} Customer-recorded estate-sale transactions are listed separately under{" "}
           <Link href="/admin/sales-records" className="font-medium text-brand-700 hover:underline">
             Recorded sales
           </Link>{" "}

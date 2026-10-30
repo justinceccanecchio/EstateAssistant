@@ -115,7 +115,6 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 export const td = "px-3 py-2 align-top";
-export const NOT_TRACKED = <span className="text-stone-400">Not tracked yet</span>;
 
 export function Tabs({ current }: { current: string }) {
   const tabs = [

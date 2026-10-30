@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { analysisStats, overview, paginate, realScope, userRows, type AdminInput } from "@/lib/admin/model";
+import { analysisStats, overview, paginate, realScope, revenueStatusMessage, userRows, type AdminInput } from "@/lib/admin/model";
 
 const dataDir = mkdtempSync(path.join(os.tmpdir(), "ea-admin-"));
 process.env.DATA_DIR = dataDir;
@@ -165,5 +165,13 @@ describe("dashboard numbers use real records only", () => {
     expect(p).toMatchObject({ page: 3, pages: 3, total: 60 });
     expect(p.rows).toEqual(Array.from({ length: 10 }, (_, i) => 50 + i));
     expect(paginate([], 5)).toMatchObject({ page: 1, pages: 1, total: 0 });
+  });
+});
+
+describe("platform revenue note", () => {
+  it("states the actual payment setting and never a revenue figure", () => {
+    expect(revenueStatusMessage(true)).toBe("Payments are enabled. Revenue reporting is not yet available here. View payments and invoices in Stripe.");
+    expect(revenueStatusMessage(false)).toBe("Payments are currently disabled. Revenue reporting is not yet available here.");
+    for (const message of [revenueStatusMessage(true), revenueStatusMessage(false)]) expect(message).not.toMatch(/\$|\d/);
   });
 });
