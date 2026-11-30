@@ -19,10 +19,30 @@ const THUMB_EDGE = 480;
 export class UploadError extends Error {}
 
 /**
+ * Shown when an iPhone HEIC photo reaches the server undecoded. The prebuilt
+ * sharp/libvips binaries (including the linux-x64 build Vercel runs) ship
+ * libheif with the AV1 decoder only: they read a HEIC file's header but cannot
+ * decode its HEVC-coded pixels. Browsers that can decode HEIC (Safari, all
+ * iOS browsers) convert it to JPEG before upload; others send it as-is.
+ */
+export const HEIC_UNSUPPORTED_MESSAGE =
+  "HEIC photos can't be processed. Please upload a JPEG or PNG instead: on iPhone, share or export the photo as JPEG, or set Settings > Camera > Formats to \"Most Compatible\".";
+const UNREADABLE_MESSAGE = "This photo couldn't be processed. Please save it as a JPEG or PNG and upload it again.";
+
+/** HEIF-family container (HEIC, HEIF image sequences), recognised by its `ftyp` box rather than the declared type. */
+function isHeicContainer(buf: Buffer): boolean {
+  if (buf.byteLength < 12 || buf.toString("latin1", 4, 8) !== "ftyp") return false;
+  return ["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"].includes(buf.toString("latin1", 8, 12));
+}
+
+const looksLikeHeic = (buf: Buffer, declaredType: string) => /hei[cf]/i.test(declaredType) || isHeicContainer(buf);
+
+/**
  * Validate and normalize an uploaded photo. The file's declared type is not
  * trusted: sharp decodes the bytes, which rejects anything that isn't a real
  * image. Output is a metadata-stripped JPEG (removes GPS/EXIF data),
- * auto-rotated using EXIF orientation.
+ * auto-rotated using EXIF orientation. Anything that can't be decoded becomes
+ * an UploadError (a 400 with a message suggesting JPEG), never a server error.
  */
 export async function processUpload(buf: Buffer, declaredType: string) {
   if (buf.byteLength === 0) throw new UploadError("The file is empty.");
@@ -33,25 +53,34 @@ export async function processUpload(buf: Buffer, declaredType: string) {
   try {
     meta = await sharp(buf, { failOn: "error", limitInputPixels: 100_000_000 }).metadata();
   } catch {
-    if (/hei[cf]/i.test(declaredType))
-      throw new UploadError("This HEIC photo couldn't be read. On iPhone, choose 'Most Compatible' in Camera > Formats, or share as JPEG.");
+    if (looksLikeHeic(buf, declaredType)) throw new UploadError(HEIC_UNSUPPORTED_MESSAGE);
     throw new UploadError("That file isn't a readable image.");
   }
   if (!meta.format || !["jpeg", "png", "webp", "heif", "avif", "gif", "tiff"].includes(meta.format))
     throw new UploadError("Unsupported image format.");
 
-  const base = sharp(buf, { failOn: "error" }).rotate();
-  const full = await base
-    .clone()
-    .resize({ width: STORED_MAX_EDGE, height: STORED_MAX_EDGE, fit: "inside", withoutEnlargement: true })
-    .jpeg({ quality: 82, mozjpeg: true })
-    .toBuffer({ resolveWithObject: true });
-  const thumb = await base
-    .clone()
-    .resize({ width: THUMB_EDGE, height: THUMB_EDGE, fit: "inside", withoutEnlargement: true })
-    .jpeg({ quality: 76, mozjpeg: true })
-    .toBuffer();
-  return { full: full.data, width: full.info.width, height: full.info.height, thumb };
+  // Reading the header (above) succeeds for HEIC even when the pixels can't be decoded,
+  // so decoding failures are caught here. libvips reports them as e.g.
+  // "source: bad seek … heif: … Support for this compression format has not been built in: HEVC".
+  try {
+    const base = sharp(buf, { failOn: "error" }).rotate();
+    const full = await base
+      .clone()
+      .resize({ width: STORED_MAX_EDGE, height: STORED_MAX_EDGE, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 82, mozjpeg: true })
+      .toBuffer({ resolveWithObject: true });
+    const thumb = await base
+      .clone()
+      .resize({ width: THUMB_EDGE, height: THUMB_EDGE, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 76, mozjpeg: true })
+      .toBuffer();
+    return { full: full.data, width: full.info.width, height: full.info.height, thumb };
+  } catch (err) {
+    const heic = (meta.format === "heif" && meta.compression !== "av1") || looksLikeHeic(buf, declaredType);
+    const reason = err instanceof Error ? err.message.split("\n").filter(Boolean).pop() : String(err);
+    console.warn(`[photos] could not decode upload (format=${meta.format}, compression=${meta.compression ?? "-"}): ${reason}`);
+    throw new UploadError(heic ? HEIC_UNSUPPORTED_MESSAGE : UNREADABLE_MESSAGE);
+  }
 }
 
 export async function savePhoto(

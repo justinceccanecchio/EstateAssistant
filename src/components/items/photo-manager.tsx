@@ -400,7 +400,9 @@ export const PhotoManager = forwardRef<
                   <img src={p.preview} alt={p.error ? "Photo that failed to upload" : "Uploading photo"} className={cn("aspect-square w-full object-cover", !p.error && "opacity-60")} />
                   {p.error ? (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-red-950/75 p-2 text-center">
-                      <p className="line-clamp-3 text-[11px] leading-tight text-white">{p.error}</p>
+                      <p className="line-clamp-4 text-[11px] leading-tight text-white" title={p.error}>
+                        {p.error}
+                      </p>
                       <div className="flex gap-1">
                         <button
                           type="button"
