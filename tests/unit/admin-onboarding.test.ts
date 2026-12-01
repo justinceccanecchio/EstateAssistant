@@ -42,7 +42,7 @@ describe("admin onboarding", () => {
     const [user] = await repo.selectRows("users", { match: { email: "new-admin@admins.test" } });
     expect(await repo.countRows("memberships", { match: { user_id: user.id } })).toBe(0); // no company
     await expect(accounts.adminSignIn("new-admin@admins.test", "first-password-1", ORIGIN)).rejects.toThrow(/Confirm your email/);
-    await accounts.consumeEmailVerification(await latestToken("new-admin@admins.test", "/admin/verify"));
+    await accounts.consumeEmailVerification(await latestToken("new-admin@admins.test", "/admin/verify"), { currentPassword: "first-password-1" });
     const ok = await accounts.adminSignIn("new-admin@admins.test", "first-password-1", ORIGIN);
     expect(ok.orgId).toBeNull();
     await expect(accounts.adminSignIn("new-admin@admins.test", "wrong-password", ORIGIN)).rejects.toThrow(/incorrect/);
@@ -52,7 +52,7 @@ describe("admin onboarding", () => {
     await expect(accounts.createAdminAccount({ name: "X", email: "someone@else.test", password: "some-password-1" }, ORIGIN)).rejects.toThrow(/isn't approved/);
     const { user } = await accounts.signUp({ company: "Cust Co", name: "Cust", email: "cust@customers.test", password: "cust-password-1" });
     await accounts.sendVerificationEmail(user, ORIGIN);
-    await accounts.consumeEmailVerification(await latestToken("cust@customers.test", "/verify-email"));
+    await accounts.consumeEmailVerification(await latestToken("cust@customers.test", "/verify-email"), { currentPassword: "cust-password-1" });
     await expect(accounts.adminSignIn("cust@customers.test", "cust-password-1", ORIGIN)).rejects.toThrow(/doesn't have admin access/);
   });
 
@@ -63,7 +63,7 @@ describe("admin onboarding", () => {
     const after = (await repo.getRow("users", user.id))!;
     expect(after.name).toBe("Reuse");
     expect(await accounts.adminSignIn("reuse@admins.test", "attacker-password-1", ORIGIN).catch((e) => e.message)).toMatch(/incorrect/);
-    await accounts.consumeEmailVerification(await latestToken("reuse@admins.test", "/admin/verify"));
+    await accounts.consumeEmailVerification(await latestToken("reuse@admins.test", "/admin/verify"), { currentPassword: "original-password-1" });
     const ok = await accounts.adminSignIn("reuse@admins.test", "original-password-1", ORIGIN);
     expect(ok.orgId).toBe(company.id); // keeps their company too
   });
@@ -85,7 +85,7 @@ describe("admin onboarding", () => {
 
   it("revoked administrators can't sign in", async () => {
     await accounts.createAdminAccount({ name: "Rev", email: "revoke-me@admins.test", password: "revoke-password-1" }, ORIGIN);
-    await accounts.consumeEmailVerification(await latestToken("revoke-me@admins.test", "/admin/verify"));
+    await accounts.consumeEmailVerification(await latestToken("revoke-me@admins.test", "/admin/verify"), { currentPassword: "revoke-password-1" });
     await accounts.adminSignIn("revoke-me@admins.test", "revoke-password-1", ORIGIN);
     await access.revokePlatformAdmin("revoke-me@admins.test", { userId: null, email: "tester" });
     await expect(accounts.adminSignIn("revoke-me@admins.test", "revoke-password-1", ORIGIN)).rejects.toThrow(/doesn't have admin access/);

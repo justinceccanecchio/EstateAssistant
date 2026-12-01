@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AcceptInviteForm, AuthCard } from "@/components/auth/forms";
+import { GoogleButton } from "@/components/auth/google-button";
 import { getSessionContext } from "@/lib/auth/context";
 import { ROLE_LABELS } from "@/lib/auth/permissions";
 import { lookupInvite } from "@/lib/services/accounts";
@@ -19,6 +20,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
   const ctx = await getSessionContext();
   return (
     <AuthCard title={`Join ${found.company.name}`} subtitle={`You've been invited as ${ROLE_LABELS[found.invite.role]}.`}>
+      {ctx ? null : <GoogleButton next={`/invite/${token}`} from="signin" />}
       <AcceptInviteForm token={token} email={found.invite.email} signedInAs={ctx?.email ?? null} />
     </AuthCard>
   );

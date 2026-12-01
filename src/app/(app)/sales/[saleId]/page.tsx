@@ -136,17 +136,18 @@ export default async function SalePage({ params, searchParams }: PageProps<"/sal
       <Inventory saleId={sale.id} page={page} filters={filters} canBulk={canManage} members={members.map((m) => ({ id: m.user_id, name: m.name }))} />
 
       <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:hidden">
+        {/* Narrower padding so both buttons fit a 320px phone (the large size alone is a few pixels too wide). */}
         <div className="flex gap-2">
           {canManage ? (
-            <ButtonLink href={`${base}/import`} size="lg" className="flex-1" icon={<ImagePlus className="size-5" aria-hidden />}>
+            <ButtonLink href={`${base}/import`} size="lg" className="flex-1 px-4!" icon={<ImagePlus className="size-5" aria-hidden />}>
               Upload photos
             </ButtonLink>
           ) : null}
-          <ButtonLink href={`${base}/items/new`} size="lg" variant={canManage ? "secondary" : "primary"} className={canManage ? undefined : "flex-1"}>
+          <ButtonLink href={`${base}/items/new`} size="lg" variant={canManage ? "secondary" : "primary"} className={canManage ? "px-4!" : "flex-1 px-4!"}>
             Add item
           </ButtonLink>
           {canManage ? null : (
-            <ButtonLink href={`${base}/sell`} size="lg" variant="secondary">
+            <ButtonLink href={`${base}/sell`} size="lg" variant="secondary" className="px-4!">
               Sell
             </ButtonLink>
           )}

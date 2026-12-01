@@ -2,6 +2,7 @@ import type {
   ActivityEntry,
   AdminAuditEntry,
   EmailOutboxEntry,
+  ExternalIdentity,
   PlatformAdmin,
   AnalysisJob,
   AnalysisRun,
@@ -17,6 +18,7 @@ import type {
   ItemSale,
   LoginToken,
   Membership,
+  PendingIdentity,
   PricingRun,
   RoughEntry,
   Sale,
@@ -51,8 +53,18 @@ export interface Tables {
   admin_audit: AdminAuditEntry;
   email_outbox: EmailOutboxEntry;
   item_usage: ItemUsage;
+  external_identities: ExternalIdentity;
+  pending_identities: PendingIdentity;
 }
 export type TableName = keyof Tables;
+export interface NewGoogleAccount {
+  subject: string;
+  email: string;
+  name: string;
+  /** The business to create with this user as owner; null for an account that joins or needs no company. */
+  company: { name: string; settings: WorkspaceSettings } | null;
+}
+export type GoogleAccountResult = { outcome: "created" | "existing"; userId: string; orgId: string | null } | { outcome: "email_taken"; userId: null; orgId: null };
 export type ItemUsageOutcome = "existing" | "free" | "paid" | "blocked";
 export type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string };
 
@@ -121,6 +133,21 @@ export interface Repository {
   updateWorkspace(id: string, patch: Partial<Workspace>): Promise<Workspace>;
   /** Merge settings (shallow). */
   updateWorkspaceSettings(id: string, settings: WorkspaceSettings): Promise<Workspace>;
+
+  /**
+   * All at once, safe across requests and servers: create the user, the Google
+   * identity and any company. A Google identity that already has an account
+   * returns "existing"; an email already in use returns "email_taken". Neither creates anything.
+   */
+  createGoogleAccount(input: NewGoogleAccount): Promise<GoogleAccountResult>;
+  /** Link an identity to a user. False if that identity or that user's identity for this provider already exists. */
+  linkExternalIdentity(row: Pick<ExternalIdentity, "user_id" | "provider" | "subject" | "email">): Promise<boolean>;
+  /**
+   * All at once: link a Google identity after mailbox proof. If the address was never
+   * confirmed, also remove the password, end every session and spent one-time link, and
+   * mark it confirmed. False, with nothing changed, if the link is refused.
+   */
+  claimAccountWithGoogle(row: Pick<ExternalIdentity, "user_id" | "subject" | "email">): Promise<boolean>;
 
   /* Generic row API for simple tables (users, sessions, jobs, sold records, …). */
   insertRow<K extends TableName>(table: K, row: NewRow<Tables[K]>): Promise<Tables[K]>;

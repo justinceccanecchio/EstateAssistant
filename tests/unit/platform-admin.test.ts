@@ -34,7 +34,7 @@ const signUp = (email: string) => accounts.signUp({ company: `Co ${email}`, name
 async function confirmViaEmail(email: string) {
   const [latest] = (await repo.selectRows("email_outbox", { match: { to: email } })).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   const token = new URL(latest.link).searchParams.get("token")!;
-  return accounts.consumeEmailVerification(token);
+  return accounts.consumeEmailVerification(token, { currentPassword: "a-long-password" });
 }
 const fresh = async (id: string) => (await repo.getRow("users", id))!;
 

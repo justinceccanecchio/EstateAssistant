@@ -173,6 +173,35 @@ export interface Invite {
   created_at: string;
 }
 
+/** A sign-in provider identity linked to a user. `subject` is the provider's stable id; `email` is only what it last reported. */
+export interface ExternalIdentity {
+  id: string;
+  user_id: string;
+  provider: "google";
+  subject: string;
+  email: string;
+  last_login_at: string | null;
+  created_at: string;
+}
+
+/** A verified Google sign-in waiting for business setup ("setup") or proof of the matching account ("link"). */
+export interface PendingIdentity {
+  id: string;
+  token_hash: string;
+  purpose: "setup" | "link";
+  provider: "google";
+  subject: string;
+  email: string;
+  name: string;
+  next: string;
+  audience: "customer" | "admin";
+  link_user_id: string | null;
+  proof_token_hash: string | null;
+  attempts: number;
+  expires_at: string;
+  created_at: string;
+}
+
 export interface LoginToken {
   id: string;
   user_id: string;

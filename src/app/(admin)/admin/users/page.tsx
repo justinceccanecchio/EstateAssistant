@@ -40,7 +40,7 @@ export default async function AdminUsers({ searchParams }: { searchParams: Promi
             <td className={td}>{u.name}</td>
             <td className={td}>
               {u.email}
-              {u.emailVerified ? null : <span className="ml-1 text-xs text-stone-500">(email not confirmed)</span>}
+              {u.emailVerified ? null : <span className="ml-1 text-xs text-stone-500">{u.googleSignIn ? "(verified by Google; no emailed confirmation)" : "(email not confirmed)"}</span>}
             </td>
             <td className={td}>
               {u.companies.map((c) => (

@@ -6,6 +6,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { api } from "@/lib/client/api";
+import { EmailedLinkForm } from "./verify-email";
 
 function useSubmit(url: string) {
   const router = useRouter();
@@ -132,19 +133,18 @@ export function SignInForm({ next }: { next?: string }) {
 }
 
 export function MagicConsume({ token }: { token: string }) {
-  const { submit, busy, error } = useSubmit("/api/auth/magic/consume");
   return (
-    <form method="post" onSubmit={(e) => submit(e, { token })} className="space-y-4">
-      <FormError error={error} />
-      <Button type="submit" className="w-full" loading={busy}>
-        Sign in to EstateAssistant
-      </Button>
-      {error ? (
+    <EmailedLinkForm
+      url="/api/auth/magic/consume"
+      body={{ token }}
+      action="Sign in to EstateAssistant"
+      failure="Something went wrong."
+      footer={
         <Link href="/signin" className="block text-center text-sm font-medium text-brand-700 hover:underline">
           Request a new link
         </Link>
-      ) : null}
-    </form>
+      }
+    />
   );
 }
 

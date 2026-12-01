@@ -58,7 +58,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   } else if (adminPending) {
     notice = (
       <span data-testid="admin-pending-notice">
-        Your EstateAssistant admin access turns on after you confirm your email.{" "}
+        Your EstateAssistant admin access turns on after you confirm your email with a link we send you. Signing in with Google doesn&apos;t count for this.{" "}
         {canDeliverEmail() ? <SendVerificationButton /> : "Email isn't set up on this server yet, so it can't be confirmed."}
       </span>
     );

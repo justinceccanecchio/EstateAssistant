@@ -10,6 +10,8 @@ import {
   defaultWorkspace,
   NotFoundError,
   PhotoLimitError,
+  type GoogleAccountResult,
+  type NewGoogleAccount,
   type NewItem,
   type NewRow,
   type Repository,
@@ -22,7 +24,7 @@ import {
 type TableData = { [K in TableName]: Tables[K][] };
 
 interface LocalData extends TableData {
-  version: 1 | 2 | 3 | 4 | 5 | 6;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   workspaces: Workspace[];
   sales: Sale[];
   items: Item[];
@@ -52,11 +54,13 @@ const TABLES: TableName[] = [
   "admin_audit",
   "email_outbox",
   "item_usage",
+  "external_identities",
+  "pending_identities",
 ];
 
 function emptyData(): LocalData {
   return {
-    version: 6,
+    version: 7,
     users: [],
     memberships: [],
     sessions: [],
@@ -73,6 +77,8 @@ function emptyData(): LocalData {
     admin_audit: [],
     email_outbox: [],
     item_usage: [],
+    external_identities: [],
+    pending_identities: [],
     workspaces: [],
     sales: [],
     items: [],
@@ -184,6 +190,47 @@ export class LocalRepository implements Repository {
   }
 
   /* Generic rows */
+  createGoogleAccount(input: NewGoogleAccount) {
+    return this.mutate((d): GoogleAccountResult => {
+      const linked = d.external_identities.find((i) => i.provider === "google" && i.subject === input.subject);
+      if (linked) return { outcome: "existing", userId: linked.user_id, orgId: null };
+      if (d.users.some((u) => u.email === input.email)) return { outcome: "email_taken", userId: null, orgId: null };
+      const t = now();
+      const userId = randomUUID();
+      d.users.push({ id: userId, email: input.email, name: input.name, password_hash: null, is_platform_admin: false, email_verified_at: null, created_at: t, last_login_at: null });
+      let orgId: string | null = null;
+      if (input.company) {
+        const ws = defaultWorkspace({ name: input.company.name, plan: "trial", subscription_status: "trialing", trial_ends_at: null, settings: input.company.settings }, randomUUID(), t);
+        d.workspaces.push(ws);
+        d.memberships.push({ id: randomUUID(), org_id: ws.id, user_id: userId, role: "owner", created_at: t });
+        orgId = ws.id;
+      }
+      d.external_identities.push({ id: randomUUID(), user_id: userId, provider: "google", subject: input.subject, email: input.email, last_login_at: null, created_at: t });
+      return { outcome: "created", userId, orgId };
+    });
+  }
+  linkExternalIdentity(row: Parameters<Repository["linkExternalIdentity"]>[0]) {
+    return this.mutate((d) => {
+      if (d.external_identities.some((i) => i.provider === row.provider && (i.subject === row.subject || i.user_id === row.user_id))) return false;
+      d.external_identities.push({ id: randomUUID(), last_login_at: null, created_at: now(), ...row });
+      return true;
+    });
+  }
+  claimAccountWithGoogle(row: Parameters<Repository["claimAccountWithGoogle"]>[0]) {
+    return this.mutate((d) => {
+      const user = d.users.find((u) => u.id === row.user_id);
+      if (!user || d.external_identities.some((i) => i.provider === "google" && (i.subject === row.subject || i.user_id === row.user_id))) return false;
+      const t = now();
+      d.external_identities.push({ id: randomUUID(), provider: "google", last_login_at: null, created_at: t, ...row });
+      if (!user.email_verified_at) {
+        d.sessions = d.sessions.filter((s) => s.user_id !== user.id);
+        for (const l of d.login_tokens) if (l.user_id === user.id) l.used_at ??= t;
+        user.password_hash = null;
+        user.email_verified_at = t;
+      }
+      return true;
+    });
+  }
   insertRow<K extends TableName>(table: K, row: NewRow<Tables[K]>) {
     return this.mutate((d) => {
       const t = now();
@@ -645,7 +692,8 @@ function byPosition(a: ItemPhoto, b: ItemPhoto) {
 
 /** Bring older data files up to the current shape without losing anything. */
 function upgrade(d: LocalData): LocalData {
-  if (d.version === 6) return d;
+  if (d.version === 7) return d;
+  if (d.version === 6) return upgradeToV7(d);
   if (d.version === 5) return upgradeToV6(d);
   if (d.version === 4) {
     // v5: platform-admin grants, admin audit log, verified emails. Nothing existing changes.
@@ -684,7 +732,14 @@ function upgradeToV6(d: LocalData): LocalData {
   for (const u of d.item_usage) u.stripe_reported_at ??= null;
   const t = now();
   for (const row of backfillItemUsage(d)) d.item_usage.push({ id: randomUUID(), created_at: t, ...row });
-  d.version = 6;
+  return upgradeToV7(d);
+}
+
+/** v7: linked sign-in identities. Nothing existing changes. */
+function upgradeToV7(d: LocalData): LocalData {
+  d.external_identities ??= [];
+  d.pending_identities ??= [];
+  d.version = 7;
   return d;
 }
 

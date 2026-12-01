@@ -6,7 +6,10 @@ export const RoleSchema = z.enum(["owner", "admin", "pricer", "staff"]);
 
 /** Where to go after signing in: same-site paths only (never another site or an API route). */
 export function safeNext(v: unknown, fallback = "/dashboard") {
-  return typeof v === "string" && v.startsWith("/") && !v.startsWith("//") && !v.startsWith("/api/") && v.length < 300 ? v : fallback;
+  // Browsers read a backslash as a slash and drop tabs and newlines, so "/\\evil.test" would leave the site.
+  if (typeof v !== "string" || v.length >= 300 || !v.startsWith("/") || /[\\\u0000-\u001f\u007f]/.test(v)) return fallback;
+  const url = new URL(v, "http://same-site.invalid");
+  return url.origin === "http://same-site.invalid" && !url.pathname.startsWith("/api/") ? v : fallback;
 }
 const next = z.string().max(300).optional();
 
@@ -35,6 +38,15 @@ export const AdminCreateSchema = z.object({
   email,
   password,
 });
+/** Sent with an emailed link when the account already has a password (see AccountProof). */
+export const LinkProofSchema = z.object({ currentPassword: z.string().min(1, "Enter your password.").max(200).optional(), newPassword: password.optional() });
 export const ForgotSchema = z.object({ email, audience: z.enum(["admin", "customer"]).default("customer") });
 export const ResetSchema = z.object({ token: z.string().min(10).max(200), password });
 export const VerifyConsumeSchema = z.object({ token: z.string().min(10).max(200), admin: z.boolean().optional() });
+
+export const GoogleCompleteSchema = z.object({
+  company: z.string().trim().min(2, "Enter your business name.").max(120),
+  name: z.string().trim().min(1, "Enter your name.").max(120),
+});
+export const GoogleLinkSchema = z.object({ password: z.string().min(1, "Enter your password.").max(200) });
+export const GoogleLinkConfirmSchema = z.object({ token: z.string().min(10).max(200) });

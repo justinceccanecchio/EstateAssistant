@@ -25,6 +25,8 @@ async function signUp(browser: Browser, email: string, company: string) {
 async function confirmEmail(page: Page, email: string) {
   await page.goto(await emailedLink(email, "/verify-email"));
   await page.getByTestId("confirm-email").click();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByTestId("confirm-email").click();
   await expect(page).toHaveURL(/\/dashboard/);
 }
 
@@ -151,4 +153,44 @@ test("sample data never appears; empty states, filters and pagination work; mobi
     await admin.goto(p);
     expect(await admin.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), p).toBeLessThanOrEqual(0);
   }
+});
+
+test("a pre-created account: the mailbox owner replaces the password and the pre-creator is signed out", async ({ browser }) => {
+  const email = `pre-created-${stamp}@customers.test`;
+  const preCreator = await signUp(browser, email, `Shell ${stamp}`);
+  const owner = await (await browser.newContext()).newPage();
+  await owner.goto(await emailedLink(email, "/verify-email"));
+  await owner.getByTestId("confirm-email").click();
+  await expect(owner.getByTestId("account-proof-notice")).toBeVisible();
+  await owner.getByLabel("Password").fill("not-the-password");
+  await owner.getByTestId("confirm-email").click();
+  await expect(owner.getByText("That password isn't correct.")).toBeVisible();
+  await owner.getByTestId("account-proof-replace").click();
+  await owner.getByLabel("New password").fill("owner-new-password-1");
+  await owner.getByTestId("confirm-email").click();
+  await expect(owner).toHaveURL(/\/signin/);
+  await preCreator.goto("/dashboard");
+  await expect(preCreator).toHaveURL(/\/signin/);
+  await preCreator.getByLabel("Email").fill(email);
+  await preCreator.getByLabel("Password").fill(PASSWORD);
+  await preCreator.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(preCreator.getByText("Email or password is incorrect.")).toBeVisible();
+  await owner.getByLabel("Email").fill(email);
+  await owner.getByLabel("Password").fill("owner-new-password-1");
+  await owner.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(owner).toHaveURL(/\/dashboard\?verified=1$/);
+  await expect(owner.getByRole("navigation", { name: "Main" })).toBeVisible();
+});
+
+test("a magic link asks an unconfirmed account for its password, then signs in", async ({ browser }) => {
+  const email = `magic-owner-${stamp}@customers.test`;
+  const first = await signUp(browser, email, `Magic ${stamp}`);
+  expect((await api(first, "POST", "/api/auth/magic", { email })).status).toBe(200);
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(await emailedLink(email, "/magic"));
+  await page.getByRole("button", { name: "Sign in to EstateAssistant" }).click();
+  await expect(page.getByTestId("account-proof-notice")).toBeVisible();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in to EstateAssistant" }).click();
+  await expect(page).toHaveURL(/\/dashboard/);
 });

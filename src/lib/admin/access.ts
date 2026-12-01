@@ -1,7 +1,7 @@
 import "server-only";
 import { getRepo } from "../db";
 import { canDeliverEmail, sendLinkEmail } from "../email";
-import { env } from "../env";
+import { env, isGoogleConfigured } from "../env";
 import { ServiceError } from "../errors";
 import type { PlatformAdmin, User } from "../types";
 
@@ -12,6 +12,7 @@ import type { PlatformAdmin, User } from "../types";
  *   1. their email has a grant that isn't revoked (made in the dashboard, by
  *      `npm run admin`, or listed in PLATFORM_ADMIN_EMAILS), and
  *   2. they proved they own that email (a link actually delivered by email).
+ *      Google's email_verified is a different thing and never counts here.
  * Revoking a grant therefore takes effect immediately, even for open sessions.
  * The legacy users.is_platform_admin flag is ignored.
  */
@@ -77,6 +78,7 @@ export async function listPlatformAdmins(): Promise<AdminListing[]> {
   const rows = await repo.selectRows("platform_admins", { order: { field: "created_at", ascending: true } });
   const emails = [...new Set([...rows.map((r) => r.email), ...configured()])];
   const users = await repo.selectRows("users", { in: { field: "email", values: emails } });
+  const googleUsers = new Set(isGoogleConfigured() ? (await repo.selectRows("external_identities", { in: { field: "user_id", values: users.map((u) => u.id) } })).map((i) => i.user_id) : []);
   return emails.map((email) => {
     const row = rows.find((r) => r.email === email) ?? null;
     const user = users.find((u) => u.email === email) ?? null;
@@ -84,7 +86,7 @@ export async function listPlatformAdmins(): Promise<AdminListing[]> {
     return {
       email,
       status,
-      pendingReason: status !== "pending" ? null : !user ? "No account yet — waiting for sign-up and email verification" : "Account exists — waiting for email verification",
+      pendingReason: status !== "pending" ? null : !user ? "No account yet — waiting for sign-up and email verification" : googleUsers.has(user.id) ? "Signs in with Google — admin access still needs the emailed confirmation link" : "Account exists — waiting for email verification",
       userName: user?.name ?? null,
       grantedBy: row?.granted_by ?? "PLATFORM_ADMIN_EMAILS setting",
       grantedAt: row?.granted_at ?? null,

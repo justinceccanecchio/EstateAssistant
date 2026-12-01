@@ -40,6 +40,9 @@ export const env = {
   emailFrom: process.env.EMAIL_FROM?.trim() || "EstateAssistant <no-reply@example.com>",
   stripeSecretKey: process.env.STRIPE_SECRET_KEY?.trim() || "",
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET?.trim() || "",
+  /** "Continue with Google" (OpenID Connect web client). The button is hidden until both are set. */
+  googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || "",
   /** Comma-separated emails that can open the internal platform admin view. */
   platformAdminEmails: (process.env.PLATFORM_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean),
 };
@@ -68,6 +71,7 @@ export const billingEnabled = () => process.env.BILLING_ENABLED?.trim() === "tru
 /** Abuse safeguard while billing is off: analyses per business per 24 hours. */
 export const analysisDailyLimit = () => Math.max(1, Number(process.env.ANALYSIS_DAILY_LIMIT) || 3000);
 export const isStripeConfigured = () => Boolean(env.stripeSecretKey);
+export const isGoogleConfigured = () => Boolean(env.googleClientId && env.googleClientSecret);
 export const isEmailConfigured = () => Boolean(env.resendApiKey);
 
 export type AiProviderKind = "anthropic" | "qwen" | "mock" | "none";

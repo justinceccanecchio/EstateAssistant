@@ -9,7 +9,7 @@ import { getRepo } from "../db";
 import { canDeliverEmail, sendLinkEmail, type EmailResult } from "../email";
 import { isDemoMode } from "../env";
 import { ServiceError } from "../errors";
-import type { Membership, Role, User, Workspace } from "../types";
+import type { LoginToken, Membership, Role, User, Workspace } from "../types";
 
 const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
@@ -92,18 +92,67 @@ export async function requestMagicLink(email: string, origin: string): Promise<E
   return { ...result, known: true };
 }
 
-export async function consumeMagicLink(token: string): Promise<{ user: User; orgId: string }> {
+export async function consumeMagicLink(token: string, proof: AccountProof = {}): Promise<{ user: User; orgId: string }> {
   const repo = await getRepo();
   const [row] = await repo.selectRows("login_tokens", { match: { token_hash: hashToken(token) }, limit: 1 });
   if (!row || (row.purpose ?? "login") !== "login" || row.used_at || row.expires_at < new Date().toISOString()) throw new ServiceError("This sign-in link has expired or was already used. Request a new one.", 400);
-  await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
   let user = await repo.getRow("users", row.user_id);
   if (!user) throw new ServiceError("Account not found.", 400);
-  if (row.email_delivered && !user.email_verified_at) user = await repo.updateRow("users", user.id, { email_verified_at: new Date().toISOString() });
+  // A link that never reached an inbox (local demo only) signs in but proves nothing.
+  if (row.email_delivered) user = await confirmAccount(user, row, proof);
+  else await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
   return { user, orgId: await defaultOrgFor(user.id) };
 }
 
 /* ------------------------- Email verification ------------------------- */
+
+/**
+ * What email_verified_at promises: the person with this mailbox also controls the
+ * account's password. A delivered link only proves the mailbox, and anyone can sign up
+ * with someone else's address, so an unconfirmed password may belong to a stranger.
+ * The link holder must either know that password or replace it, which removes the
+ * stranger's access. Platform-admin access and Google linking both rely on this.
+ */
+export interface AccountProof {
+  currentPassword?: string;
+  newPassword?: string;
+}
+
+/** Sent when a link is valid but needs an AccountProof. The link is not used up. */
+export const ACCOUNT_PROOF_REQUIRED = 428;
+
+async function confirmAccount(user: User, link: Pick<LoginToken, "id">, proof: AccountProof): Promise<User> {
+  const repo = await getRepo();
+  const markLinkUsed = () => repo.updateRow("login_tokens", link.id, { used_at: new Date().toISOString() });
+  if (user.email_verified_at) {
+    await markLinkUsed();
+    return user;
+  }
+  if (user.password_hash) {
+    if (proof.newPassword) {
+      await markLinkUsed();
+      return replacePassword(user, proof.newPassword);
+    }
+    if (!proof.currentPassword) throw new ServiceError("This account already has a password. Enter it, or choose a new one.", ACCOUNT_PROOF_REQUIRED);
+    checkRateLimit(`confirm-account:${link.id}`, 5);
+    if (!(await verifyPassword(proof.currentPassword, user.password_hash))) throw new ServiceError("That password isn't correct. If you don't know it, choose a new one.", 401);
+  }
+  await markLinkUsed();
+  return repo.updateRow("users", user.id, { email_verified_at: new Date().toISOString() });
+}
+
+/**
+ * Set a new password from a delivered link: ends every session and other one-time link.
+ * The address is confirmed last, so a failure partway never leaves old access on a confirmed account.
+ */
+async function replacePassword(user: User, password: string): Promise<User> {
+  const repo = await getRepo();
+  const updated = await repo.updateRow("users", user.id, { password_hash: await hashPassword(password) });
+  await repo.deleteRows("sessions", { user_id: user.id });
+  const now = new Date().toISOString();
+  for (const old of await repo.selectRows("login_tokens", { match: { user_id: user.id, used_at: null } })) await repo.updateRow("login_tokens", old.id, { used_at: now });
+  return user.email_verified_at ? updated : repo.updateRow("users", user.id, { email_verified_at: now });
+}
 
 export const EMAIL_NOT_CONFIGURED_MESSAGE = "Email isn't set up on this server yet, so addresses can't be verified. An administrator needs to add an email provider (RESEND_API_KEY).";
 
@@ -124,15 +173,14 @@ export async function sendVerificationEmail(user: Pick<User, "id" | "email">, or
   return { delivered: result.delivered };
 }
 
-export async function consumeEmailVerification(token: string): Promise<User> {
+export async function consumeEmailVerification(token: string, proof: AccountProof = {}): Promise<User> {
   const repo = await getRepo();
   const [row] = await repo.selectRows("login_tokens", { match: { token_hash: hashToken(token) }, limit: 1 });
   if (!row || row.purpose !== "verify_email" || row.used_at || row.expires_at < new Date().toISOString()) throw new ServiceError("This link has expired or was already used. Send yourself a new one.", 400);
   if (!row.email_delivered) throw new ServiceError("This link can't confirm your email. Send yourself a new one.", 400);
-  await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
   const user = await repo.getRow("users", row.user_id);
   if (!user) throw new ServiceError("Account not found.", 400);
-  return user.email_verified_at ? user : repo.updateRow("users", user.id, { email_verified_at: new Date().toISOString() });
+  return confirmAccount(user, row, proof);
 }
 
 /* ----------------------------- Team ----------------------------- */
@@ -307,7 +355,8 @@ export async function isDemoCompanyId(orgId: string | null) {
  * Create an account for an approved admin email. No company is created.
  * Entering an approved address never grants access by itself: the account is
  * unusable for admin work until the address is confirmed from an emailed link.
- * An existing account is reused as-is (its password and data are never changed here).
+ * An existing account is reused as-is (its password and data are never changed here);
+ * the password typed here is ignored, so its emailed link asks for the existing one or a replacement.
  */
 export async function createAdminAccount(input: { name: string; email: string; password: string }, origin: string) {
   const { isApprovedAdminEmail } = await import("../admin/access");
@@ -383,7 +432,6 @@ export async function resetPassword(token: string, password: string): Promise<Us
   await repo.updateRow("login_tokens", row.id, { used_at: new Date().toISOString() });
   const user = await repo.getRow("users", row.user_id);
   if (!user) throw new ServiceError("Account not found.", 400);
-  await repo.deleteRows("sessions", { user_id: user.id }); // old sessions end
-  // The link reached their inbox, which also confirms the address.
-  return repo.updateRow("users", user.id, { password_hash: await hashPassword(password), ...(user.email_verified_at ? {} : { email_verified_at: new Date().toISOString() }) });
+  // The link reached their inbox and the old password is gone, which also confirms the address.
+  return replacePassword(user, password);
 }

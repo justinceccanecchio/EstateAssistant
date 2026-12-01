@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/forms";
 import { AdminSignInForm } from "@/components/auth/admin-forms";
+import { GoogleButton, GoogleNotice } from "@/components/auth/google-button";
 import { getAdminContext } from "@/lib/auth/context";
 import { safeNext } from "@/lib/schemas-auth";
 
@@ -23,6 +24,8 @@ export default async function AdminSignInPage({ searchParams }: { searchParams: 
       {ctx && !ctx.isPlatformAdmin ? (
         <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">You&apos;re signed in as {ctx.email}, which doesn&apos;t have admin access. Sign in with an administrator account.</p>
       ) : null}
+      <GoogleNotice code={sp.google} />
+      <GoogleButton next={safeNext(sp.next, "/admin")} from="admin" />
       <AdminSignInForm next={safeNext(sp.next, "/admin")} />
     </AuthCard>
   );

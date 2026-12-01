@@ -6,6 +6,9 @@ const PORT = Number(process.env.E2E_PORT) || 3217;
 // (E2E_ADMIN_EMAILS) so they never need to be committed; placeholders otherwise.
 export const E2E_ADMIN_EMAILS = process.env.E2E_ADMIN_EMAILS || "admin-one@admins.test,admin-two@admins.test,admin-three@admins.test";
 // Approved addresses used by the admin onboarding test (/admin/signin → Create admin account).
+// A local stand-in for Google (tests/e2e/fake-google.mjs), so no real Google account or credentials are involved.
+export const FAKE_GOOGLE_PORT = Number(process.env.E2E_GOOGLE_PORT) || 3219;
+export const E2E_GOOGLE_ADMIN = "google-admin@admins.test";
 export const E2E_ONBOARD_EMAILS = process.env.E2E_ONBOARD_EMAILS || "onboard-one@admins.test,onboard-two@admins.test,onboard-three@admins.test";
 
 /**
@@ -30,7 +33,9 @@ export default defineConfig({
     { name: "home-mobile", use: { ...devices["Pixel 7"] }, testMatch: /marketing\.spec\.ts/, grep: /@responsive/ },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testMatch: /mobile\.spec\.ts/ },
   ],
-  webServer: {
+  webServer: [
+    { command: `node tests/e2e/fake-google.mjs ${FAKE_GOOGLE_PORT}`, url: `http://localhost:${FAKE_GOOGLE_PORT}/.well-known/openid-configuration`, reuseExistingServer: false },
+    {
     // Wipe e2e data before the server starts (the demo company is re-seeded on first request).
     command: `node -e "require('fs').rmSync('.data-e2e',{recursive:true,force:true})" && npm run build && npx next start -p ${PORT}`,
     url: `http://localhost:${PORT}/pricing`,
@@ -46,7 +51,7 @@ export default defineConfig({
       EMAIL_TRANSPORT: "outbox",
       // The suite creates many accounts from one address; real servers keep the default of 10/hour.
       SIGNUP_LIMIT_PER_HOUR: "1000",
-      PLATFORM_ADMIN_EMAILS: `${E2E_ADMIN_EMAILS},${E2E_ONBOARD_EMAILS}`,
+      PLATFORM_ADMIN_EMAILS: `${E2E_ADMIN_EMAILS},${E2E_ONBOARD_EMAILS},${E2E_GOOGLE_ADMIN}`,
       // Short stall threshold so the stalled-analysis retry path is testable.
       ANALYSIS_STALE_MS: "5000",
       DATA_DIR: ".data-e2e",
@@ -67,6 +72,10 @@ export default defineConfig({
       EBAY_CLIENT_ID: "",
       EBAY_CLIENT_SECRET: "",
       SEARCH_PROVIDER: "",
+      GOOGLE_CLIENT_ID: "e2e-client-id",
+      GOOGLE_CLIENT_SECRET: "e2e-client-value",
+      GOOGLE_OIDC_ISSUER: `http://localhost:${FAKE_GOOGLE_PORT}`,
     },
-  },
+    },
+  ],
 });

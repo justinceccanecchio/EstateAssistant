@@ -1,7 +1,7 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ActivityEntry, AnalysisRun, Comparable, Item, ItemPhoto, ItemRevision, PricingRun, Sale, Workspace } from "../types";
-import { NotFoundError, PhotoLimitError, type AdminDataset, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables, type ItemUsageOutcome } from "./repository";
+import { NotFoundError, PhotoLimitError, type AdminDataset, type GoogleAccountResult, type NewGoogleAccount, type NewItem, type NewRow, type Repository, type RowQuery, type TableName, type Tables, type ItemUsageOutcome } from "./repository";
 import type { AnalysisJob } from "../types";
 
 /**
@@ -108,6 +108,31 @@ export class SupabaseRepository implements Repository {
     if (error) throw new DatabaseError(`claim job: ${error.message}`);
     const row = Array.isArray(data) ? data[0] : data;
     return (row ?? null) as AnalysisJob | null;
+  }
+  async createGoogleAccount(input: NewGoogleAccount) {
+    // create_google_account() does it all in one transaction; unique constraints settle simultaneous requests.
+    const { data, error } = await this.client.rpc("create_google_account", {
+      p_subject: input.subject,
+      p_email: input.email,
+      p_name: input.name,
+      p_company: input.company?.name ?? null,
+      p_settings: input.company?.settings ?? null,
+    });
+    if (error) throw new DatabaseError(`create Google account: ${error.message}`);
+    const row = (Array.isArray(data) ? data[0] : data) as { out_outcome: GoogleAccountResult["outcome"]; out_user_id: string | null; out_org_id: string | null };
+    return { outcome: row.out_outcome, userId: row.out_user_id, orgId: row.out_org_id } as GoogleAccountResult;
+  }
+  async linkExternalIdentity(row: Parameters<Repository["linkExternalIdentity"]>[0]) {
+    const { error } = await this.client.from("external_identities").insert(row);
+    if (error?.code === "23505") return false; // unique violation: that identity or this user's link already exists
+    if (error) throw new DatabaseError(`link identity: ${error.message}`);
+    return true;
+  }
+  async claimAccountWithGoogle(row: Parameters<Repository["claimAccountWithGoogle"]>[0]) {
+    // claim_account_with_google() does it all in one transaction.
+    const { data, error } = await this.client.rpc("claim_account_with_google", { p_user_id: row.user_id, p_subject: row.subject, p_email: row.email });
+    if (error) throw new DatabaseError(`claim account: ${error.message}`);
+    return data === true;
   }
   async acquireLock(key: string, holder: string, ttlMs: number) {
     const { data, error } = await this.client.rpc("acquire_billing_lock", { p_key: key, p_holder: holder, p_ttl_seconds: Math.max(1, Math.ceil(ttlMs / 1000)) });

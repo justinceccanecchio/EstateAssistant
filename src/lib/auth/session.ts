@@ -4,7 +4,7 @@ import { getRepo } from "../db";
 import { DEMO_SESSION_HOURS, RETURN_COOKIE, SESSION_COOKIE, SESSION_DAYS } from "./constants";
 import { hashToken, newToken } from "./crypto";
 
-const cookieOpts = (expires: Date) => ({
+export const cookieOpts = (expires: Date) => ({
   httpOnly: true,
   sameSite: "lax" as const,
   secure: process.env.NODE_ENV === "production" && !process.env.E2E,

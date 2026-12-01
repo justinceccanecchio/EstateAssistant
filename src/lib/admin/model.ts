@@ -18,6 +18,8 @@ export interface AdminInput {
   jobs: AnalysisJob[];
   itemSales: ItemSale[];
   activity: ActivityEntry[];
+  /** Users who sign in with Google (Google vouches for that address; it isn't an emailed confirmation). */
+  googleUserIds?: string[];
 }
 
 /** Analyses that didn't involve the real AI service: the offline test analyzer and seeded fixtures. */
@@ -68,7 +70,8 @@ export function realScope(input: AdminInput) {
   const itemSales = input.itemSales.filter((s) => saleIds.has(s.sale_id) && !s.voided_at);
   const activity = input.activity.filter((a) => orgIds.has(a.workspace_id) && (!a.sale_id || saleIds.has(a.sale_id)));
   const itemToOrg = new Map(items.map((i) => [i.id, i.workspace_id]));
-  return { orgs, orgIds, users, memberships, sales, items, runs, pricingRuns, jobs, itemSales, activity, itemToOrg };
+  return {
+    googleUserIds: input.googleUserIds ?? [], orgs, orgIds, users, memberships, sales, items, runs, pricingRuns, jobs, itemSales, activity, itemToOrg };
 }
 export type RealScope = ReturnType<typeof realScope>;
 
@@ -145,13 +148,17 @@ export interface UserRow {
   companies: { id: string; name: string; role: Role }[];
   createdAt: string;
   lastLoginAt: string | null;
+  /** Confirmed by a link delivered by email: the only confirmation that counts for admin access. */
   emailVerified: boolean;
+  /** Signs in with Google. Separate from emailVerified. */
+  googleSignIn: boolean;
   active: boolean;
 }
 
 export function userRows(scope: RealScope, now = Date.now()): UserRow[] {
   const orgs = new Map(scope.orgs.map((w) => [w.id, w]));
   const activeSince = new Date(now - ACTIVE_DAYS * 86_400_000).toISOString();
+  const googleUsers = new Set(scope.googleUserIds ?? []);
   return scope.users
     .map((u) => ({
       id: u.id,
@@ -161,6 +168,7 @@ export function userRows(scope: RealScope, now = Date.now()): UserRow[] {
       createdAt: u.created_at,
       lastLoginAt: u.last_login_at,
       emailVerified: Boolean(u.email_verified_at),
+      googleSignIn: googleUsers.has(u.id),
       active: (u.last_login_at ?? "") >= activeSince,
     }))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));

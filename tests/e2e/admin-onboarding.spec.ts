@@ -36,6 +36,9 @@ async function onboard(browser: Browser, email: string) {
   const link = await emailedLink(email, "/admin/verify");
   await page.goto(link);
   await page.getByRole("button", { name: "Confirm my email" }).click();
+  await expect(page.getByTestId("account-proof-notice")).toBeVisible(); // the link alone isn't enough
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Confirm my email" }).click();
   await expect(page).toHaveURL(/\/admin\/signin\?verified=1/);
   await expect(page.getByTestId("admin-signin-notice")).toContainText("Email confirmed");
   await page.goto(link); // used links don't work twice
