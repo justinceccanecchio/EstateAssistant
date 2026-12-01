@@ -72,7 +72,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Local demo storage (`.data/`) | ✅ Implemented and tested |
 | Anthropic Claude vision + AI pricing | ✅ Key and model check verified against the live API; request/response handling also tested against a local fake API server |
 | Qwen vision (Alibaba Cloud Model Studio) | ✅ One real photo analysis verified against the live international API; error handling tested against a local fake API server |
-| Supabase database + storage | ✅ First five migrations applied to the live project and verified; `20261101000000_item_usage.sql` written and tested on a throwaway Postgres, **not yet applied** |
+| Supabase database + storage | ✅ All eight migrations applied to the live project (latest: `20261110000000_google_sign_in.sql`, December 1, 2026, after a verified backup) |
 | eBay Browse API (active listings → asking-price candidates) | ✅ Production authentication and live searches verified |
 | Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
 | Facebook Marketplace | Manual entry only (no public API) |
@@ -81,9 +81,10 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Bulk import, analysis queue, bulk actions, paging, CSV import | ✅ Implemented; import → analyze → bulk approve covered by Playwright |
 | Estimates, client report + PDF, walkthrough, history-learned assumptions | ✅ Implemented; math unit-tested, report/PDF covered by Playwright |
 | Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
-| Stripe checkout, plan switching, portal, webhooks, usage meter | ✅ Tested end to end in a Stripe sandbox; production payments are off (`BILLING_ENABLED=false`) |
+| Stripe checkout, plan switching, portal, webhooks, usage meter | ✅ Tested end to end in a Stripe sandbox. Production checkout is available (the live Plan & usage page offers both plans, checked December 1, 2026); no production subscription yet |
 | Email (Resend) for invites, magic links, confirmation and password reset | ✅ Live delivery verified (Resend test sender; a verified domain is needed to email anyone else) |
-| Supabase migrations (seven, in `supabase/migrations/`) | The first six are applied to the live project; `20261105000000_billing_locks.sql` must be applied before deploying plan switching |
+| Supabase migrations (eight, in `supabase/migrations/`) | All applied to the live project |
+| Continue with Google | ✅ Live since `cb154ea`. Verified manually on production (December 1, 2026) with a Google account on the test-user list: connected to an existing account with its password, signed back in through Google with no password prompt, and email/password sign-in still worked afterwards. **Not yet verified live:** a new customer signing up through Google, platform-admin sign-in through Google, and a Google account outside the test-user list. All are covered by automated tests against a stand-in Google |
 
 ---
 
@@ -238,6 +239,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe billing (use test-mode keys) |
 | `STRIPE_PRICE_PROFESSIONAL`, `STRIPE_PRICE_BUSINESS`, `STRIPE_PRICE_OVERAGE`, `STRIPE_METER_EVENT` | Stripe price ids and the overage meter event name |
 | `PLATFORM_ADMIN_EMAILS` | Emails that can open `/admin` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Continue with Google (OAuth web client). The button stays hidden until both are set. Set them for Production only: Google accepts only the registered callbacks |
 
 ---
 
@@ -374,6 +376,13 @@ Creating an account with an address that isn't approved is refused. A customer a
 ## Accounts and data isolation
 
 Authentication is app-managed (scrypt password hashes, httpOnly session cookie storing only a token hash, magic links, invites) so local mode and Supabase behave identically. Every service call resolves the signed-in user's company and role on the server and scopes every read and write to that company; Supabase RLS stays deny-all and only the server (service role) touches the database. `src/proxy.ts` only does an optimistic cookie check for redirects.
+
+**Continue with Google** (`src/lib/auth/google.ts`, `src/lib/services/google-accounts.ts`) uses OpenID Connect with PKCE, state and nonce, asks only for `openid email profile`, and checks the ID token's signature. Returning users are matched by Google's stable account id, never by email. A Google email that matches an existing account needs proof: the account's password, or an emailed link opened in the same browser. Claiming a never-confirmed account by email removes its old password and sessions in one transaction. Google never confirms an email for platform-admin access.
+
+- Callbacks registered in Google Cloud: `http://localhost:3000/api/auth/google/callback` and `https://www.estateassistant.xyz/api/auth/google/callback`.
+- The Google app is **External** and in **Testing**. Because it requests only name, email and profile, Google's documentation says any Google account can sign in without being a listed test user or seeing a warning. The consent screen shows the domain rather than the app name until branding is verified. Publishing it would need privacy policy and terms links.
+
+**Emailed links** (sign-in links and email confirmation) on an unconfirmed account that has a password ask for that password, or a new one, before signing in or confirming. Choosing a new one ends every session, so someone who pre-created an account with another person's email loses access.
 
 ## Testing
 
