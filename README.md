@@ -4,11 +4,13 @@
 
 A service for estate-sale businesses: **Start a project → upload photos → review AI descriptions and suggested prices → save or export.**
 
+**Live app:** https://www.estateassistant.xyz (Vercel + Supabase). **Evidence, experiments and production counts:** [`docs/evidence/`](docs/evidence/).
+
 - **Projects:** create one with just a name; everything else is optional. Each business's projects, photos and results are private to its team.
 - **Uploads:** choose many photos, a whole folder (subfolders become suggested items), drag and drop on desktop, or take photos / pick from the library on a phone. Several photos can belong to one item; you check and edit the grouping (combine or split) before anything is analyzed. Uploads show progress, skip non-photos with a note, and failed files retry individually without losing the rest.
-- **AI results:** **Analyze items** runs Claude (Anthropic) on each item's photos: an editable name and description, identifying details, a suggested price or range with a short explanation and its uncertainty, and comparable evidence only when it genuinely exists. With no comparables, the price is labeled as an **AI estimate — not based on comparable sales**; nothing is invented. Results save as they finish; failed items retry on their own.
+- **AI results:** **Analyze items** runs a vision model on each item's photos (Qwen `qwen3-vl-plus` in production; Anthropic Claude is also supported): an editable name and description, identifying details, a suggested price or range with a short explanation and its uncertainty, and comparable evidence only when it genuinely exists. With no comparables, the price is labeled as an **AI estimate — not based on comparable sales**; nothing is invented. Results save as they finish; failed items retry on their own.
 - **Review and use:** a results view with photo, name, price and status; open an item to see all its photos, edit, and approve your final price (AI suggestions and approved prices are always shown separately). Export CSV/PDF and print tags.
-- **No plans or payment in this release:** billing is suspended (`BILLING_ENABLED` off). An ordinary daily safeguard (`ANALYSIS_DAILY_LIMIT`, default 3,000 analyses per business per 24 hours) protects against runaway use.
+- **Pricing:** each business's first 100 analyzed items are free; after that it chooses **$0.10 per analyzed item** or **$99/month unlimited**. Charging only happens when `BILLING_ENABLED=true` (off by default in the code). See [Pricing and usage](#pricing-and-usage) for what was checked on the live site and when. While billing is off, a daily safeguard (`ANALYSIS_DAILY_LIMIT`, default 3,000 analyses per business per 24 hours) protects against runaway use.
 - **Also included** (reachable from a project's "More" menu): estimates and client reports, sale-day selling, and settlement.
 
 ## Contents
@@ -28,6 +30,7 @@ A service for estate-sale businesses: **Start a project → upload photos → re
 - [Testing](#testing)
 - [Deploying to Vercel](#deploying-to-vercel)
 - [Known limitations](#known-limitations)
+- [Evidence and experiments](#evidence-and-experiments)
 
 ---
 
@@ -42,7 +45,7 @@ npm run dev
 
 Open http://localhost:3000 (or double-click `Open EstateAssistant.command`). Choose **Start a project**, create an account, and upload photos.
 
-- **Real AI analysis needs an Anthropic API key.** Put `ANTHROPIC_API_KEY=...` in `.env.local` and restart. Without it you can upload and organize photos, and **Analyze** explains that AI isn't set up. It never falls back to placeholder results.
+- **Real AI analysis needs an AI key.** Put `ANTHROPIC_API_KEY=...`, or `QWEN_API_KEY=...` with `AI_PROVIDER=qwen`, in `.env.local` and restart. Without it you can upload and organize photos, and **Analyze** explains that AI isn't set up. It never falls back to placeholder results.
 - Without Supabase settings, data is stored on this computer in `.data/` (**local mode**). That's real data; use Supabase for a hosted deployment.
 - For development and automated tests only: `AI_PROVIDER=mock` enables an offline test analyzer (its results are labeled as placeholders), and `DEMO_SEED=true` with `ENABLE_DEMO_COMPANY=true` seeds a sample company with a one-click sign-in. Neither is on by default or linked from the customer experience.
 
@@ -66,14 +69,16 @@ First-time Playwright setup: `npx playwright install chromium`.
 
 ## Feature status
 
+Dates say when something was checked. **"Checked December 5, 2026"** means it was checked while preparing the final submission. Other dates are earlier checks that were **not** repeated then.
+
 | Feature | Status |
 | --- | --- |
 | Sales, capture, multi-photo items, autosave, review, approval, tags, CSV, PDF/print reports | ✅ Implemented and covered by automated browser tests (local demo storage + mock AI) |
 | Local demo storage (`.data/`) | ✅ Implemented and tested |
-| Anthropic Claude vision + AI pricing | ✅ Key and model check verified against the live API; request/response handling also tested against a local fake API server |
-| Qwen vision (Alibaba Cloud Model Studio) | ✅ One real photo analysis verified against the live international API; error handling tested against a local fake API server |
+| Anthropic Claude vision + AI pricing | ✅ Supported, but **not used in production**. Live API used locally (10 analyses, September 30, 2026) and in a controlled experiment (5 analyses, all succeeded, December 5, 2026; see [`docs/evidence/`](docs/evidence/)). Request/response handling also tested against a local fake API server |
+| Qwen vision (Alibaba Cloud Model Studio) | ✅ **The production AI provider.** All 63 production analyses from October 20 to December 3, 2026 used `qwen3-vl-plus` and succeeded (read-only database count, December 5, 2026). 5 more succeeded in the December 5 experiment. Error handling tested against a local fake API server |
 | Supabase database + storage | ✅ All eight migrations applied to the live project (latest: `20261110000000_google_sign_in.sql`, December 1, 2026, after a verified backup) |
-| eBay Browse API (active listings → asking-price candidates) | ✅ Production authentication and live searches verified |
+| eBay Browse API (active listings → asking-price candidates) | ✅ Live searches working in production: 64 searches saved 511 listings for 63 items, October 20 – December 3, 2026 (count December 5). **Relevance is weak:** only 1 of 511 listings was selected for pricing. See [Comparable pricing](#comparable-pricing) |
 | Web search leads (Tavily / Serper) | ⚠️ Implemented, **not verified live** (no key) |
 | Facebook Marketplace | Manual entry only (no public API) |
 | Demo sale ("Maple Street") | Demo data: illustrations and fixture comparables, labeled everywhere |
@@ -81,9 +86,10 @@ First-time Playwright setup: `npx playwright install chromium`.
 | Bulk import, analysis queue, bulk actions, paging, CSV import | ✅ Implemented; import → analyze → bulk approve covered by Playwright |
 | Estimates, client report + PDF, walkthrough, history-learned assumptions | ✅ Implemented; math unit-tested, report/PDF covered by Playwright |
 | Sale-day selling, holds, voids, leftovers, settlement PDF/CSV | ✅ Implemented; unit-tested and covered by Playwright |
-| Stripe checkout, plan switching, portal, webhooks, usage meter | ✅ Tested end to end in a Stripe sandbox. Production checkout is available (the live Plan & usage page offers both plans, checked December 1, 2026); no production subscription yet |
+| Stripe checkout, plan switching, portal, webhooks, usage meter | ✅ Tested end to end in a Stripe sandbox. On December 1, 2026 the live Plan & usage page offered both plans, and no production subscription existed. **Not re-checked December 5** |
 | Email (Resend) for invites, magic links, confirmation and password reset | ✅ Live delivery verified (Resend test sender; a verified domain is needed to email anyone else) |
-| Supabase migrations (eight, in `supabase/migrations/`) | All applied to the live project |
+| Supabase migrations (eight, in `supabase/migrations/`) | All applied to the live project (December 1, 2026) |
+| Photo formats: JPEG, PNG, iPhone HEIC | ✅ JPEG and PNG are saved as stripped JPEGs. HEIC is converted to JPEG in the browser when the browser can decode it (Safari and iOS, at any file size); otherwise the server answers with a clear 400 asking for JPEG or PNG instead of a generic 500 (`fd59a9f`). Covered by unit tests and a Chromium Playwright test. **Not verified:** real Safari/iPhone conversion on the live site |
 | Continue with Google | ✅ Live since `cb154ea`. Verified manually on production (December 1, 2026): with a Google account on the test-user list, connected Google to an existing account with its password, signed back in through Google with no password prompt, and email/password sign-in still worked afterwards; with a Google account **not** on the test-user list, a new customer signed up through Google and set up a new company. **Not yet verified live:** platform-admin sign-in through Google (covered by automated tests against a stand-in Google) |
 
 ---
@@ -94,7 +100,7 @@ First-time Playwright setup: `npx playwright install chromium`.
 | --- | --- |
 | `/` | Logo and name with four options: How it works, Pricing, Book a demo, Demo company |
 | `/demo`, `/pricing`, `/contact`, `/demo-company` | Illustrated walkthrough, plans, demo requests, entry to the separate sample company |
-| `/signup`, `/signin`, `/magic`, `/invite/[token]` | Company sign-up (first 25 items free), password or magic-link sign-in, accept an invite |
+| `/signup`, `/signin`, `/magic`, `/invite/[token]` | Company sign-up (first 100 analyzed items free), password or magic-link sign-in, accept an invite |
 | `/team`, `/admin` | Members and invites; the private platform-admin dashboard (verified platform admins only) |
 | `/sales/[saleId]/import` | Bulk photo import (time grouping, merge/split, resilient uploads) and CSV import |
 | `/sales/[saleId]/estimate`, `/estimate/report` | Sale estimate with editable assumptions and walkthrough guesses; client report (print/PDF) |
@@ -149,7 +155,7 @@ src/
   lib/
     types.ts, schemas.ts     ← domain types + Zod schemas (AI output, pricing, requests)
     status.ts                ← item status machine
-    auth/                    ← sessions (context.ts, session.ts), scrypt/token crypto, role permissions
+    auth/                    ← sessions (context.ts, session.ts), scrypt/token crypto, role permissions, Google sign-in (google.ts)
     billing/                 ← plan entitlements, usage/allowance checks, Stripe checkout, in-app plan switching, portal, webhooks
     estimates.ts             ← pure estimate math (sell-through, day discounts, commission, fees)
     import-grouping.ts, csv-import.ts ← bulk photo grouping and spreadsheet import
@@ -163,6 +169,8 @@ src/
     ai/
       provider.ts            ← AiProvider interface, error codes, cost estimates
       anthropic.ts           ← Claude vision + structured outputs
+      qwen.ts                ← Qwen vision (OpenAI-compatible endpoint, JSON mode)
+      request-text.ts        ← the request text both providers send
       mock.ts                ← deterministic offline provider (tests / no key)
       prompts.ts, normalize.ts
     comps/
@@ -187,7 +195,7 @@ tests/unit, tests/e2e        ← Vitest + Playwright
 
 ### Data model
 
-Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, `20261025000000_admin_accounts.sql`, `20261101000000_item_usage.sql`, then `20261105000000_billing_locks.sql`):
+Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`, `20261001000000_ux_reliability.sql`, `20261010000000_company_platform.sql`, `20261020000000_platform_admin.sql`, `20261025000000_admin_accounts.sql`, `20261101000000_item_usage.sql`, `20261105000000_billing_locks.sql`, then `20261110000000_google_sign_in.sql`):
 
 | Table | Purpose |
 | --- | --- |
@@ -206,6 +214,8 @@ Tables (see `supabase/migrations/`, applied in order: `20260928000000_init.sql`,
 | `usage_events` | Billable item analyses and AI cost, per company and period |
 | `item_sales` | Sale-day transactions: quantity, tag and sold price, discount, payment, day, seller, void |
 | `bulk_lots` | Leftovers grouped as bulk sale / buyout / donation / consignment, with amount received |
+| `item_usage`, `billing_locks` | Free and paid item counting (reserve → counted / released); short leases so only one billing change runs at a time |
+| `external_identities`, `pending_identities` | Google accounts linked to users (by Google's stable subject), and sign-ins waiting for proof of an existing account |
 | `import_photos`, `rough_entries`, `demo_requests` | Import staging, walkthrough guesses ("about 200 books, $1–$3"), marketing demo requests |
 
 Sales also carry `mode` (full / walkthrough), `client_name`, commission and fee overrides, estimate assumptions, `analysis_paused` and room assignments. Items also carry `represents_count` (walkthrough), `assigned_to`, `sell_status`, `quantity_sold`, `hold`, `bulk_lot_id` and edit presence.
@@ -227,7 +237,9 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `ANTHROPIC_API_KEY` | Enables Claude vision analysis and AI pricing |
 | `ANTHROPIC_MODEL` | Default `claude-opus-5` |
 | `ANTHROPIC_EFFORT` | `low` / `medium` (default) / `high` |
-| `AI_PROVIDER` | Force `anthropic` or `mock` |
+| `AI_PROVIDER` | Force `anthropic`, `qwen` or `mock`. Unset: Anthropic if its key is set, otherwise Qwen |
+| `QWEN_API_KEY` (or `DASHSCOPE_API_KEY`), `QWEN_MODEL`, `QWEN_BASE_URL` | Qwen on Alibaba Cloud Model Studio; defaults `qwen3-vl-plus` and the international endpoint |
+| `QWEN_PRICE_INPUT`, `QWEN_PRICE_OUTPUT` | USD per million tokens; without them Qwen runs record tokens but no cost |
 | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` | eBay Browse API (application token) |
 | `EBAY_ENVIRONMENT`, `EBAY_MARKETPLACE_ID` | `production` / `sandbox`; default `EBAY_US` |
 | `SEARCH_PROVIDER`, `SEARCH_API_KEY` | Optional web search: `tavily` or `serper` |
@@ -237,7 +249,10 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 | `CRON_SECRET` | **Required in production.** Protects `GET /api/queue/tick` (Vercel Cron sends it automatically); without it the tick refuses to run |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Email for invites and magic links (demo mode shows links on screen instead) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe billing (use test-mode keys) |
-| `STRIPE_PRICE_PROFESSIONAL`, `STRIPE_PRICE_BUSINESS`, `STRIPE_PRICE_OVERAGE`, `STRIPE_METER_EVENT` | Stripe price ids and the overage meter event name |
+| `STRIPE_PRICE_PER_ITEM`, `STRIPE_PRICE_UNLIMITED`, `STRIPE_METER_EVENT` | Stripe price ids for the two plans and the per-item meter event name |
+| `BILLING_ENABLED` | `true` turns on plans and checkout; anything else leaves billing off |
+| `ANALYSIS_DAILY_LIMIT` | Analyses per business per 24 hours while billing is off (default 3,000) |
+| `ALLOW_STRIPE_TEST_MODE` | Allows Stripe test keys on a Vercel production deployment |
 | `PLATFORM_ADMIN_EMAILS` | Emails that can open `/admin` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Continue with Google (OAuth web client). The button stays hidden until both are set. Set them for Production only: Google accepts only the registered callbacks |
 
@@ -246,7 +261,7 @@ Copy `.env.example` to `.env.local`. Every variable is optional.
 ## Supabase setup
 
 1. Create a Supabase project.
-2. Run all seven migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit`, `email_outbox` and `item_usage`), the `create_item()`, `reserve_item_numbers()`, `claim_next_job()` and `reserve_item_usage()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
+2. Run all eight migrations in filename order (SQL editor, or `supabase link` then `supabase db push`). They create the tables (including `platform_admins`, `admin_audit`, `email_outbox`, `item_usage`, `billing_locks`, `external_identities` and `pending_identities`), the `create_item()`, `reserve_item_numbers()`, `claim_next_job()` and `reserve_item_usage()` functions, `updated_at` triggers, the photo-limit trigger, RLS (enabled, with no public policies), and a **private** `item-photos` storage bucket. Existing projects only need the migrations they haven't run.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
 4. Optional: seed the demo company with `npm run db:seed` (its one-click sign-in only works in local demo mode, so on Supabase create your own company at `/signup`).
 5. Open **Settings** and use **Test connection** to confirm.
@@ -257,7 +272,9 @@ Photos are served through `/api/photos/[id]` after an ownership check, so the bu
 
 ## AI configuration
 
-Set `ANTHROPIC_API_KEY`. The provider (`src/lib/ai/anthropic.ts`) makes two calls:
+**Which model runs in production.** The app supports Anthropic Claude and Qwen. Every production analysis so far (63, October 20 – December 3, 2026) used Qwen `qwen3-vl-plus`. Qwen was added as an alternative in `eecfce2` to cut cost: on a matched five-item experiment its estimated cost was about one-twelfth of Claude Sonnet 5's, with similar scores from one blinded reviewer (formal verdict **inconclusive**; see [Evidence and experiments](#evidence-and-experiments)).
+
+**Anthropic.** Set `ANTHROPIC_API_KEY`. The provider (`src/lib/ai/anthropic.ts`) makes two calls:
 
 - **Item analysis.** Up to 8 photos of one item (the operator can choose which) are sent together with the operator's optional label and notes. The response is constrained with **structured outputs** (a JSON schema generated from Zod), then validated and normalized. The prompt requires the model to separate *observed*, *inferred* and *unknown*; to return `null` rather than guess; never to claim functionality from photos; and to flag specialist review for art, jewelry, uncertain antiques and similar items.
 - **Pricing.** Only runs when there is at least one usable comparable. The model sees only the comparables you have (referenced as `C1`, `C2`… and mapped back to real IDs), with asking and sold clearly labeled, and shipping and buyer's premium listed separately. Its output then passes **deterministic guardrails** (`pricing/engine.ts`):
@@ -284,7 +301,7 @@ If AI pricing fails, the transparent rules engine is used and labeled as such �
 | Source | Status | Data |
 | --- | --- | --- |
 | **Manual entry** | ✅ Fully working, always available | Operator-entered asking or sold prices, URL, date, location, condition, shipping, notes |
-| **eBay Browse API** | Implemented against the official API, but **not verified end-to-end** in this build (no credentials were available) | **Active listings only**, so every result is an **asking price**. Results arrive as **candidates to check** — never used for pricing until the operator selects them (search rank isn't proof of a match). Sold prices need eBay's Marketplace Insights API, which is partner-restricted and not used |
+| **eBay Browse API** | ✅ Working in production (64 searches, 511 listings saved, October 20 – December 3, 2026). Each search sends only the first AI search term, filters only to fixed-price and best-offer listings, and keeps up to 8 results in eBay's order. Only 1 of the 511 listings was selected for pricing, so most prices fell back to the AI estimate or the rules engine. Listing relevance was not measured | **Active listings only**, so every result is an **asking price**. Results arrive as **candidates to check** — never used for pricing until the operator selects them (search rank isn't proof of a match). Sold prices need eBay's Marketplace Insights API, which is partner-restricted and not used |
 | **Web search (Tavily / Serper)** | Implemented, optional, **not verified end-to-end** (no key) | Research **leads** only. The price type is `unknown`, and a lead is excluded from pricing until the operator confirms the price and marks it asking or sold |
 | **Facebook Marketplace** | Manual comparable source | No public API. Paste the listing URL and price with Add Comparable |
 | **Research links** | ✅ Working | eBay sold, eBay active, Marketplace and Google searches for the AI's suggested search terms, opened in your own browser |
@@ -301,7 +318,7 @@ Pricing lives in `src/config/plans.ts`:
 - **Free:** every real business gets its **first 100 successfully analyzed items free, once**, shared across all its users and projects.
 - **After that, the business chooses** **pay per item ($0.10)** or **unlimited ($99/month)**.
 
-**Payments (Stripe) are built but switched off** until `BILLING_ENABLED=true`. While off, the choices show "Billing setup is coming soon", the checkout and portal endpoints return 404, webhook events are acknowledged and ignored, and no subscription unlocks anything.
+**Payments (Stripe) are built but stay switched off** unless `BILLING_ENABLED=true`. On the live site, the December 1, 2026 check found the Plan & usage page offering both plans (billing on) with no production subscription yet. This was not re-checked on December 5. While off, the choices show "Billing setup is coming soon", the checkout and portal endpoints return 404, webhook events are acknowledged and ignored, and no subscription unlocks anything.
 
 With billing on (`src/lib/billing/stripe.ts`):
 - **Checkout.** Owners pick a choice on Plan & usage and pay on Stripe Checkout. Unlimited is a $99/month price; pay-per-item is a $0.10 metered price fed by the `analyzed_items` Billing Meter.
@@ -349,7 +366,7 @@ With billing on (`src/lib/billing/stripe.ts`):
 
 ## Platform admin dashboard
 
-`/admin` is EstateAssistant's private operating dashboard: overview, businesses (with detail), users, projects (read-only support view with photos), AI usage and reliability, customer-recorded sales, and access and audit. It shows **real customer records only**: demo companies, sample users and projects, and offline test or fixture analyses are excluded. Platform revenue shows "Not tracked yet" because payment tracking isn't enabled. Customer-recorded sales are the customers' own transactions, not EstateAssistant revenue. Every support view of a project or business, and every access change, is written to the audit log. Support views are read-only: there's no impersonation or data editing.
+`/admin` is EstateAssistant's private operating dashboard: overview, businesses (with detail), users, projects (read-only support view with photos), AI usage and reliability, customer-recorded sales, and access and audit. It shows **real customer records only**: demo companies, sample users and projects, and offline test or fixture analyses are excluded. Revenue reporting isn't built yet: the overview says whether payments are enabled (from `BILLING_ENABLED`) and points to Stripe for payments and invoices. Customer-recorded sales are the customers' own transactions, not EstateAssistant revenue. Every support view of a project or business, and every access change, is written to the audit log. Support views are read-only: there's no impersonation or data editing.
 
 **Who gets in.** Platform-admin access is separate from customer roles (company owners and admins never get it). It needs both:
 1. an approved email, granted in **Admin → Access & audit**, by `npm run admin -- grant EMAIL`, or listed in `PLATFORM_ADMIN_EMAILS`; and
@@ -387,19 +404,19 @@ Authentication is app-managed (scrypt password hashes, httpOnly session cookie s
 ## Testing
 
 ```bash
-npm test          # 108 unit/integration tests
-npm run test:e2e  # 28 Playwright tests (desktop + phone)
+npm test          # 228 unit/integration tests (227 passed, 1 skipped on December 5, 2026)
+npm run test:e2e  # 50 Playwright tests (desktop + phone)
 ```
 
 - **Unit / integration (Vitest).** Covers AI output validation and normalization, pricing schema and guardrails, asking-vs-sold handling, evidence grading, status transitions, CSV escaping and formula-injection protection, tag logic, and sale stats. Service tests run against the real local repository and photo pipeline: idempotent creation, failure then retry without duplicates, operator edits surviving re-analysis, abstention with zero comparables, and approval that keeps both prices. The Anthropic provider is tested against a **local fake API server**, which checks request shape, structured-output parsing, reference mapping and error mapping.
-- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: the B2B flow (sign up → free start → invite staff → bulk photo import with split → queued analysis → bulk approve with skipped items → estimate PDF and client report → staff sells on a phone (double-sell refused) → leftovers buyout → settlement numbers and CSV); the 25 free items (25th succeeds, 26th needs a plan, deleting doesn't restore, choosing a plan continues); company isolation (API, page and photo access); the homepage's four options, the walkthrough without a calculator, pricing copy and demo requests; real-company zero totals that update with real activity, the demo company's entry/exit with session restore, and every top-left logo returning home; that the old public preview routes are gone and app pages require sign-in; the full single-item workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen on every page. Tests fail on any browser console error.
+- **End-to-end (Playwright).** Runs against a production build on port 3217 (override with `E2E_PORT`) with `AI_PROVIDER=mock`, `ANALYSIS_STALE_MS=5000` and an isolated data directory. No paid APIs are called. Covers: the B2B flow (sign up → free start → invite staff → bulk photo import with split → queued analysis → bulk approve with skipped items → estimate PDF and client report → staff sells on a phone (double-sell refused) → leftovers buyout → settlement numbers and CSV); the 100 free items, then a billing choice; JPEG, PNG and HEIC uploads on one item; Continue with Google against a stand-in Google; company isolation (API, page and photo access); the homepage's four options, the walkthrough without a calculator, pricing copy and demo requests; real-company zero totals that update with real activity, the demo company's entry/exit with session restore, and every top-left logo returning home; that the old public preview routes are gone and app pages require sign-in; the full single-item workflow (3 photos → draft → autosaved edits → 2 manual comparables → recommendation → price override with acknowledgement → approve → reload → print one tag → CSV → report/PDF); rapid capture with a failed upload (no cross-item leakage) and resume after refresh; outdated suggestions surviving reload; stalled-analysis retry; edits saved on in-app navigation and browser back; server-enforced acknowledgements, approved-item lock and partial sale updates; batch review picking up finished analyses; the phone batch-review flow (skip/back, full edit round-trip, Approve & next, Undo); and a 320 px check that nothing is clipped or off-screen on every page. Tests fail on any browser console error.
 - **Mock-provider test hooks:** a quick label containing `[slow]` makes analysis take ~3 s; `[stall-once]` makes the first analysis of an item hang for 25 s.
 
 ---
 
 ## Deploying to Vercel
 
-1. Create the Supabase project and run all seven migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
+1. Create the Supabase project and run all eight migrations (see [Supabase setup](#supabase-setup)). **Supabase is required on Vercel:** without it the app refuses to start, because local file storage lives in `/tmp` there and would be wiped between requests.
 2. Import the GitHub repository in Vercel. The framework is detected as Next.js.
 3. Set the environment variables (Production): `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, the AI key(s) and `AI_PROVIDER`, the eBay keys, `RESEND_API_KEY` and `EMAIL_FROM` (an address on your verified domain), `APP_URL` (the public URL, used for tag QR codes), `CRON_SECRET` (any long random string), and `PLATFORM_ADMIN_EMAILS` if you want admins pre-approved. Leave `EMAIL_TRANSPORT`, `DEMO_SEED`, `ENABLE_DEMO_COMPANY` and `SIGNUP_LIMIT_PER_HOUR` unset.
 4. Deploy. Analysis runs after the response via `after()` (Vercel `waitUntil`), with `maxDuration = 300` on the analyze and queue routes. The `vercel.json` cron calls `/api/queue/tick` every minute to pick up queued or interrupted analyses; per-minute crons need a paid Vercel plan.
@@ -414,13 +431,27 @@ npm run test:e2e  # 28 Playwright tests (desktop + phone)
 - **Paging** is server-side for what's sent to the browser, but the server still loads a sale's items to filter them. That's fine for a few thousand items per sale; much larger sales should move filtering into SQL.
 - **Selling on two phones at once** re-checks the remaining quantity before recording a sale; on Supabase this is a read-then-write, not a database transaction, so a true simultaneous sale of the last unit could double-record (voids fix it). A conditional update is the next step.
 - **Bulk import** can't resume after the tab is closed, but re-choosing the same photos skips everything already uploaded (idempotent ids).
-- **Stripe and email** were not exercised against live services in this build.
-- **eBay and web search** are implemented but were not tested against live credentials in this build. eBay provides asking prices only.
+- **Stripe** was tested end to end only in a Stripe sandbox; no production company had a paid plan as of December 1, 2026. **Email** delivery was verified live with Resend's test sender, which can only email the account owner until a sending domain is verified.
+- **eBay** search works in production but results are often related rather than matching items (see [Comparable pricing](#comparable-pricing)); eBay provides asking prices only. Whether eBay's API license allows using its listings to suggest prices is an open question needing legal review or eBay's permission before a public launch. **Web search** (Tavily / Serper) is not verified live.
+- **Billing edge case:** an item queued for paid analysis that finishes after the subscription's payment fails is counted as legacy and not billed (`markItemCounted` in `src/lib/billing/entitlements.ts`).
 - **Without an API key,** the offline analyzer doesn't recognize anything in photos (it's labeled as such).
-- **HEIC from iPhone:** Safari converts to JPEG on upload. Raw HEIC files may be rejected with instructions.
+- **HEIC from iPhone:** converted to JPEG in browsers that can decode it; elsewhere (for example Chrome on a desktop) the upload is refused with a message asking for JPEG or PNG. The server's image library can't decode iPhone (HEVC) HEIC itself. Real Safari/iPhone conversion hasn't been verified on the live site.
+- **Google sign-in** for platform admins hasn't been verified live. The Google app is in Testing, so the consent screen shows the domain rather than the app name.
 - **Background analysis** runs from a durable job table. If a worker dies, its job's lease expires (`ANALYSIS_STALE_MS`, default 5 min) and the next queue tick (cron) retries it; Retry on the item also works.
 - **Dollars only.** Non-USD comparables are excluded rather than converted.
 - **Printing:** the app records that printing was *requested* (the print dialog opened), not that it completed.
+
+---
+
+## Evidence and experiments
+
+[`docs/evidence/`](docs/evidence/) holds the submission's records: aggregate counts, scripts and scores only, with no credentials, customer records or photos.
+
+- **Claude vs. Qwen follow-up experiment** (December 5, 2026), in [`docs/evidence/experiment-2026-12/`](docs/evidence/experiment-2026-12/): 5 new items, identical photos and instructions, blinded A/B review by one reviewer, pre-registered criteria and a $1 budget cap.
+  - Both models identified 4 of 5 items correctly and 1 partly. Factual corrections were needed on 2 Claude outputs and 1 Qwen output. Neither had major issues.
+  - Estimated cost per 1,000 analyses: about $18.60 (Claude Sonnet 5) vs. $1.52 (Qwen). Mean response time: 8.8 s vs. 12.5 s. All 10 calls succeeded on the first request.
+  - **Verdict: inconclusive.** The simplified form didn't count individual minor issues, so one criterion can't be determined. Small sample, one reviewer; see `results.md` for every limitation.
+- **Production evidence** ([`2026-12-05-findings.md`](docs/evidence/2026-12-05-findings.md)): what the app recorded in production from October 20 to December 3, 2026 (analysis runs, eBay searches and listings, pricing runs), how the eBay search works, and earlier cost estimates from unmatched workloads. Collected with read-only queries ([`count-queries.cjs`](docs/evidence/count-queries.cjs)).
 
 ---
 
