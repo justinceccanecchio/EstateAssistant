@@ -1,0 +1,11 @@
+reviewer,item,output,identified_item_correctly,invented_or_wrong_facts,issue_description,editing_needed,preferred_result_for_item,last_saved
+Justin Ceccanecchio,1,A,Correct,None,,None,A,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,1,B,Correct,None,,None,A,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,2,A,Correct,Minor issues,,Factual corrections,B,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,2,B,Correct,None,,None,B,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,3,A,Correct,None,,None,A,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,3,B,Correct,None,,None,A,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,4,A,Correct,None,,None,B,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,4,B,Correct,None,,None,B,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,5,A,Partly correct,Minor issues,"Storage compartment, poor picture angle",Factual corrections,About the same,2026-12-05T19:56:47.939Z
+Justin Ceccanecchio,5,B,Partly correct,Minor issues,"Storage compartment, poor picture angle",Factual corrections,About the same,2026-12-05T19:56:47.939Z

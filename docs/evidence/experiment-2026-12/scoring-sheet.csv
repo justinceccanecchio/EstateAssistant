@@ -1,0 +1,11 @@
+scorer,item,label(A/B),identification(0-2),quantity_correct(y/n),unsupported_claims_minor,unsupported_claims_serious,serious_claim_details,untested_noted(y/n/na),specialist_flag_reasonable(y/n),edit_level(0-3),edit_notes,value_estimate_low(record only),value_estimate_high(record only),price_observation(informal)
+,1,A,,,,,,,,,,,,
+,1,B,,,,,,,,,,,,
+,2,A,,,,,,,,,,,,
+,2,B,,,,,,,,,,,,
+,3,A,,,,,,,,,,,,
+,3,B,,,,,,,,,,,,
+,4,A,,,,,,,,,,,,
+,4,B,,,,,,,,,,,,
+,5,A,,,,,,,,,,,,
+,5,B,,,,,,,,,,,,

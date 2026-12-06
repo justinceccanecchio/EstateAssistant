@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Archived experiment and evidence scripts (run with tsx/node, not part of the app).
+    "docs/evidence/**",
   ]),
 ]);
 

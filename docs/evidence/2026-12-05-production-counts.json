@@ -1,0 +1,164 @@
+{
+ "items": [
+  {
+   "items": "70",
+   "with_search_terms": "63"
+  }
+ ],
+ "analysisRuns": [
+  {
+   "operation": "item_analysis",
+   "provider": "qwen",
+   "model": "qwen3-vl-plus",
+   "prompt_version": "analysis-v2",
+   "status": "succeeded",
+   "runs": "63",
+   "items": "63",
+   "first": "2026-10-20T14:13:04.781Z",
+   "last": "2026-12-03T17:21:25.986Z",
+   "input_tokens": "255472",
+   "output_tokens": "33817",
+   "mean_latency_ms": "14466",
+   "mean_photos": "1.35",
+   "runs_with_cost": "0"
+  }
+ ],
+ "analysisRunsPerItem": [
+  {
+   "runs_per_item": "1",
+   "items": "63"
+  }
+ ],
+ "searchEvents": [
+  {
+   "events": "64",
+   "items": "63",
+   "first": "2026-10-20T14:13:32.613Z",
+   "last": "2026-12-03T17:21:46.183Z"
+  }
+ ],
+ "ebayListings": [
+  {
+   "listings": "511",
+   "items": "63",
+   "selected_for_pricing": "1",
+   "first": "2026-10-20T14:13:32.396Z",
+   "last": "2026-12-03T17:21:46.082Z"
+  }
+ ],
+ "ebayListingsPerItem": [
+  {
+   "listings_per_item": "8",
+   "items": "62"
+  },
+  {
+   "listings_per_item": "15",
+   "items": "1"
+  }
+ ],
+ "ebaySaveBatchesPerItem": [
+  {
+   "batches": "1",
+   "items": "62",
+   "listings": "496"
+  },
+  {
+   "batches": "2",
+   "items": "1",
+   "listings": "15"
+  }
+ ],
+ "pricingRuns": [
+  {
+   "provider": "ai_estimate",
+   "status": "succeeded",
+   "runs": "53",
+   "items": "51",
+   "first": "2026-10-20T14:13:33.571Z",
+   "last": "2026-12-03T17:21:45.089Z",
+   "input_tokens": null,
+   "output_tokens": null
+  },
+  {
+   "provider": "qwen",
+   "status": "succeeded",
+   "runs": "1",
+   "items": "1",
+   "first": "2026-12-03T03:28:17.041Z",
+   "last": "2026-12-03T03:28:17.041Z",
+   "input_tokens": "959",
+   "output_tokens": "213"
+  },
+  {
+   "provider": "rules",
+   "status": "succeeded",
+   "runs": "12",
+   "items": "12",
+   "first": "2026-11-30T21:56:10.688Z",
+   "last": "2026-12-03T17:21:47.044Z",
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ ],
+ "pricingRunsPerItem": [
+  {
+   "runs_per_item": "1",
+   "items": "60"
+  },
+  {
+   "runs_per_item": "2",
+   "items": "3"
+  }
+ ],
+ "pricingCoverage": [
+  {
+   "items_with_pricing": "63",
+   "pricing_without_analysis": "0",
+   "analysis_without_pricing": "0",
+   "ai_pricing_on_selected_item": true
+  }
+ ],
+ "activityByType": [
+  {
+   "type": "comparable_selection",
+   "events": "1",
+   "items": "1"
+  },
+  {
+   "type": "comparables_found",
+   "events": "64",
+   "items": "63"
+  },
+  {
+   "type": "price_overridden",
+   "events": "10",
+   "items": "10"
+  },
+  {
+   "type": "pricing_generated",
+   "events": "66",
+   "items": "63"
+  }
+ ],
+ "searchTermsPerAnalyzedItem": [
+  {
+   "mean": "3.06",
+   "min": 3,
+   "max": 4
+  }
+ ],
+ "queryWordCoverage": {
+  "listings_scored": 511,
+  "mean_share_of_query_words_in_title": 0.76,
+  "all_query_words": 197,
+  "no_query_words": 1
+ },
+ "brandModelInQuery": {
+  "analyzed_items": 63,
+  "with_brand": 22,
+  "first_term_has_brand": 22,
+  "with_model": 3,
+  "first_term_has_model": 2,
+  "mean_words_in_query": 4.08
+ }
+}
